@@ -549,4 +549,12 @@ class AppUpdatesTest {
         assertFalse(catNoDelta.stable!!.apk!!.hasDelta)
         assertEquals(116_500_000L, catNoDelta.stable!!.apk!!.effectiveSize)
     }
+
+    @Test
+    fun forkReleaseOfTheInstalledVersionIsCurrentWhilePreviewOnSameVersionIsNotStable() {
+        val fork = AppUpdates.Release("0.8.0085-T3", "t", "", "custom", 0, "0.8.0085-T3", 0, 0L, "", apk(24))
+        assertTrue(AppUpdates.isRunning(fork, me("abc1234", version = "0.8.0085-T3", versionCode = 24)))
+        assertFalse(AppUpdates.isRunning(fork, me("abc1234", version = "0.8.0085-T2", versionCode = 23)))
+        assertFalse(AppUpdates.isRunning(stable, me("ddddddd999", version = "0.2.0")))
+    }
 }

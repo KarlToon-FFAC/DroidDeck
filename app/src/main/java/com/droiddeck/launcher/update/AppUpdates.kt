@@ -200,7 +200,11 @@ object AppUpdates {
 
     fun isRunning(r: Release, me: Installed = installed()): Boolean {
         if (r.pr != me.pr) return false
-        if (r.version != null && me.version.isNotBlank() && compareVersions(r.version, me.version) == 0) {
+        // Fork GitHub Releases name a branch (e.g. "custom") instead of a commit, so match them by version.
+        val releaseNamesCommit = r.commit.matches(Regex("[0-9a-fA-F]{7,40}"))
+        if (!releaseNamesCommit && r.version != null && me.version.isNotBlank() &&
+            compareVersions(r.version, me.version) == 0
+        ) {
             return r.versionCode <= 0 || r.versionCode <= me.versionCode
         }
         if (me.commit.length < 7 || r.commit.length < 7 || (r.versionCode > 0 && r.versionCode > me.versionCode)) return false
