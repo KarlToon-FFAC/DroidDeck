@@ -352,7 +352,7 @@ private fun StatusPanel(s: FrontEndState, u: UpdatesState, ua: UpdatesActions, m
         }
         if (!embedded) Text(look.headline, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, modifier = Modifier.padding(top = 4.dp))
         if (offered) {
-            val size = release!!.apk?.size?.takeIf { it > 0 }?.let { megabytes(it) }
+            val size = release!!.apk?.effectiveSize?.takeIf { it > 0 }?.let { megabytes(it) }
             Text(
                 listOfNotNull(stringResource(R.string.upd_released_ago, ago(release.publishedAt)), size).joinToString(" · "),
                 fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
@@ -373,7 +373,7 @@ private fun StatusPanel(s: FrontEndState, u: UpdatesState, ua: UpdatesActions, m
         }
         if (u.error != null) Text(u.error, fontSize = 13.sp, color = pal.error, modifier = Modifier.padding(top = 12.dp))
         val installable = release?.apk != null && installBlock == null && !s.sessionRunning
-        val button = release?.apk?.size?.takeIf { it > 0 }?.let { " · ${megabytes(it)}" }.orEmpty()
+        val button = release?.apk?.effectiveSize?.takeIf { it > 0 }?.let { " · ${megabytes(it)}" }.orEmpty()
         Box(Modifier.padding(top = 14.dp)) {
             when {
                 u.stage != null -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -468,7 +468,7 @@ private fun changeTitle(t: String): String =
     t.replace(Regex("""^[a-z]+(\([^)]*\))?!?:\s*"""), "").replaceFirstChar { it.uppercase() }
 
 @Composable
-private fun megabytes(bytes: Long) = stringResource(R.string.upd_mb, ((bytes + 524_288) / 1_048_576).toInt())
+private fun megabytes(bytes: Long) = stringResource(R.string.upd_mb, maxOf(1, ((bytes + 524_288) / 1_048_576).toInt()))
 
 @Composable
 private fun ChannelPicker(u: UpdatesState, ua: UpdatesActions, status: @Composable (embedded: Boolean) -> Unit) {

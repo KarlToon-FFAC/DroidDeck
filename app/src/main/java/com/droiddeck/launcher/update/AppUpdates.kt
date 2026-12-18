@@ -17,6 +17,8 @@ import java.security.MessageDigest
 object AppUpdates {
     private const val TAG = "AppUpdates"
     private const val REPO = "Droid-Deck/DroidDeck"
+    internal const val FORK_REPO = "KarlToon-FFAC/DroidDeck"
+    private const val FORK_RELEASES_URL = "https://api.github.com/repos/$FORK_REPO/releases?per_page=30"
     private const val CI_REPO = "Droid-Deck/DroidDeck-CI"
     private val CATALOG_URL = "https://raw.githubusercontent.com/$CI_REPO/${BuildConfig.UPDATE_CATALOG_BRANCH}/catalog.json"
     private const val PREFS = "app_updates"
@@ -36,7 +38,16 @@ object AppUpdates {
         val packageName: String,
         val versionCode: Int,
         val signerSha256: String,
-    )
+        val deltaName: String? = null,
+        val deltaUrl: String? = null,
+        val deltaSize: Long = 0L,
+        val deltaSha256: String? = null,
+    ) {
+        val hasDelta: Boolean
+            get() = !deltaUrl.isNullOrBlank() && deltaSize > 0L && (size <= 0L || deltaSize < size)
+        val effectiveSize: Long
+            get() = if (hasDelta) deltaSize else size
+    }
 
     class Release(
         val tag: String,
@@ -188,7 +199,11 @@ object AppUpdates {
     }
 
     fun isRunning(r: Release, me: Installed = installed()): Boolean {
-        if (me.commit.length < 7 || r.commit.length < 7 || r.pr != me.pr || r.versionCode > me.versionCode) return false
+        if (r.pr != me.pr) return false
+        if (r.version != null && me.version.isNotBlank() && compareVersions(r.version, me.version) == 0) {
+            return r.versionCode <= 0 || r.versionCode <= me.versionCode
+        }
+        if (me.commit.length < 7 || r.commit.length < 7 || (r.versionCode > 0 && r.versionCode > me.versionCode)) return false
         return me.commit.startsWith(r.commit, ignoreCase = true) ||
             r.commit.startsWith(me.commit, ignoreCase = true)
     }
@@ -266,7 +281,7 @@ object AppUpdates {
     fun installBlock(r: Release, me: Installed = installed()): InstallBlock? = when {
         me.nonAdrenoTest -> InstallBlock(R.string.upd_block_non_adreno_test)
         r.apk == null -> InstallBlock(R.string.upd_block_no_apk)
-        r.apk.versionCode < me.versionCode -> InstallBlock(R.string.upd_block_version_code, r.apk.versionCode, me.versionCode)
+        r.apk.versionCode > 0 && r.apk.versionCode < me.versionCode -> InstallBlock(R.string.upd_block_version_code, r.apk.versionCode, me.versionCode)
         else -> null
     }
 
@@ -321,16 +336,147 @@ object AppUpdates {
         return runCatching { readCachedCatalog(JSONObject(raw)) }.getOrNull()
     }
 
+    fun deltaAssetName(targetVersion: String, fromVersion: String): String =
+        "DroidDeck-$targetVersion.from-$fromVersion.dddp"
+
+    fun deltaAssetNameByCode(targetVersion: String, fromCode: Int): String =
+        "DroidDeck-$targetVersion.from-vc$fromCode.dddp"
+
+    internal fun parseSha256Sums(text: String): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        val lineRe = Regex("^([0-9a-fA-F]{64})\\s+\\*?(.+)$")
+        for (raw in text.lineSequence()) {
+            val m = lineRe.matchEntire(raw.trim()) ?: continue
+            map[m.groupValues[2].trim()] = m.groupValues[1].lowercase()
+        }
+        return map
+    }
+
+    private fun parseIsoTimestamp(iso: String): Long =
+        runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
+
+    private fun parseVersionCodeHint(body: String): Int =
+        Regex("versionCode[^0-9]{1,8}([0-9]+)", RegexOption.IGNORE_CASE)
+            .find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    private fun assetDigestSha256(asset: JSONObject): String {
+        val digest = asset.optString("digest").trim()
+        if (digest.startsWith("sha256:", ignoreCase = true)) {
+            val hex = digest.substring(7).lowercase()
+            if (Regex("^[0-9a-f]{64}$").matches(hex)) return hex
+        }
+        return ""
+    }
+
     fun refresh(context: Context): Catalog {
         val checkedAt = System.currentTimeMillis()
-        val published = JSONObject(get(context, "$CATALOG_URL?checked=$checkedAt"))
+        val me = installed()
+        val releases = JSONArray(get(context, FORK_RELEASES_URL))
         val catalog = try {
-            readPublishedCatalog(published, context.packageName, checkedAt)
+            readForkReleases(
+                releases = releases,
+                packageName = context.packageName,
+                currentVersion = me.version,
+                currentVersionCode = me.versionCode,
+                checkedAt = checkedAt,
+                fetchText = { url -> runCatching { get(context, url) }.getOrNull() },
+            )
         } catch (e: IOException) {
             throw IOException(context.getString(R.string.appupd_catalog_rejected, e.message), e)
         }
         prefs(context).edit().putString(KEY_CATALOG, writeCatalog(catalog).toString()).apply()
         return catalog
+    }
+
+    internal fun readForkReleases(
+        releases: JSONArray,
+        packageName: String,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        checkedAt: Long = System.currentTimeMillis(),
+        fetchText: (String) -> String? = { null },
+    ): Catalog {
+        val allowedPrefix = "https://github.com/$FORK_REPO/releases/download/"
+        var best: Release? = null
+        var bestVersion: String? = null
+
+        for (i in 0 until releases.length()) {
+            val obj = releases.optJSONObject(i) ?: continue
+            if (obj.optBoolean("draft")) continue
+            val tag = obj.optString("tag_name").trim()
+            if (tag.isEmpty()) continue
+            val version = tag.removePrefix("v").removePrefix("V")
+            if (bestVersion != null && compareVersions(version, bestVersion) <= 0) continue
+
+            val assets = obj.optJSONArray("assets") ?: continue
+            val preferredApkName = "DroidDeck-$version.apk"
+            val expectedDeltaByVer = deltaAssetName(version, currentVersion)
+            val expectedDeltaByCode = deltaAssetNameByCode(version, currentVersionCode)
+            val expectedSumsName = "SHA256SUMS-$version.txt"
+
+            var apkAsset: JSONObject? = null
+            var deltaAsset: JSONObject? = null
+            var sumsUrl: String? = null
+
+            for (j in 0 until assets.length()) {
+                val asset = assets.optJSONObject(j) ?: continue
+                val name = asset.optString("name")
+                val url = asset.optString("browser_download_url")
+                if (!url.startsWith(allowedPrefix)) continue
+                when {
+                    name == preferredApkName -> apkAsset = asset
+                    name.endsWith(".apk", ignoreCase = true) && apkAsset == null -> apkAsset = asset
+                    name == expectedDeltaByVer -> deltaAsset = asset
+                    name == expectedDeltaByCode && deltaAsset == null -> deltaAsset = asset
+                    name == expectedSumsName || (name == "SHA256SUMS.txt" && sumsUrl == null) -> sumsUrl = url
+                }
+            }
+            val full = apkAsset ?: continue
+            val sums = sumsUrl?.let(fetchText)?.let(::parseSha256Sums).orEmpty()
+
+            val fullName = full.getString("name")
+            val fullUrl = full.getString("browser_download_url")
+            val fullSize = full.optLong("size", 0L)
+            val fullSha = sums[fullName] ?: assetDigestSha256(full)
+
+            val dName = deltaAsset?.optString("name")?.takeIf { it.isNotEmpty() }
+            val dUrl = deltaAsset?.optString("browser_download_url")?.takeIf { it.isNotEmpty() }
+            val dSize = deltaAsset?.optLong("size", 0L) ?: 0L
+            val dSha = dName?.let { sums[it] } ?: deltaAsset?.let(::assetDigestSha256)?.takeIf { it.isNotEmpty() }
+
+            val body = obj.optString("body")
+            val vc = parseVersionCodeHint(body)
+            val publishedAt = parseIsoTimestamp(obj.optString("published_at"))
+            val targetCommit = obj.optString("target_commitish").ifBlank { "custom" }
+
+            val apk = Apk(
+                name = fullName,
+                url = fullUrl,
+                size = fullSize,
+                sha256 = fullSha,
+                packageName = packageName,
+                versionCode = vc,
+                signerSha256 = BuildConfig.RELEASE_SIGNER,
+                deltaName = dName,
+                deltaUrl = dUrl,
+                deltaSize = dSize,
+                deltaSha256 = dSha,
+            )
+            best = Release(
+                tag = tag,
+                title = obj.optString("name").ifBlank { tag },
+                summary = body,
+                commit = targetCommit,
+                pr = 0,
+                version = version,
+                versionCode = vc,
+                publishedAt = publishedAt,
+                url = obj.optString("html_url"),
+                apk = apk,
+            )
+            bestVersion = version
+        }
+        return Catalog(stable = best, preview = null, tests = emptyList(), checkedAt = checkedAt)
     }
 
     internal fun readPublishedCatalog(
@@ -439,14 +585,23 @@ object AppUpdates {
         )
     }
 
+    private val tSuffix = Regex("^(.*?)(?:-T([0-9]+))?$", RegexOption.IGNORE_CASE)
+
     fun compareVersions(a: String, b: String): Int {
-        val x = a.removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: 0 }
-        val y = b.removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: 0 }
+        val ma = tSuffix.matchEntire(a.removePrefix("v").removePrefix("V"))
+        val mb = tSuffix.matchEntire(b.removePrefix("v").removePrefix("V"))
+        val baseA = ma?.groupValues?.get(1) ?: a.removePrefix("v").removePrefix("V")
+        val baseB = mb?.groupValues?.get(1) ?: b.removePrefix("v").removePrefix("V")
+        val tA = ma?.groupValues?.get(2)?.toIntOrNull() ?: 0
+        val tB = mb?.groupValues?.get(2)?.toIntOrNull() ?: 0
+
+        val x = baseA.split('.', '-').filter { it.isNotEmpty() }.map { it.toIntOrNull() ?: 0 }
+        val y = baseB.split('.', '-').filter { it.isNotEmpty() }.map { it.toIntOrNull() ?: 0 }
         for (i in 0 until maxOf(x.size, y.size)) {
             val c = (x.getOrElse(i) { 0 }).compareTo(y.getOrElse(i) { 0 })
             if (c != 0) return c
         }
-        return 0
+        return tA.compareTo(tB)
     }
 
     private fun get(context: Context, url: String): String {
@@ -490,6 +645,10 @@ object AppUpdates {
         .put("packageName", a.packageName)
         .put("versionCode", a.versionCode)
         .put("signerSha256", a.signerSha256)
+        .put("deltaName", a.deltaName)
+        .put("deltaUrl", a.deltaUrl)
+        .put("deltaSize", a.deltaSize)
+        .put("deltaSha256", a.deltaSha256)
 
     private fun writeRelease(r: Release): JSONObject = JSONObject()
         .put("tag", r.tag)
@@ -527,6 +686,10 @@ object AppUpdates {
                 it.getString("packageName"),
                 it.getInt("versionCode"),
                 it.getString("signerSha256"),
+                it.optString("deltaName").takeIf { s -> s.isNotEmpty() },
+                it.optString("deltaUrl").takeIf { s -> s.isNotEmpty() },
+                it.optLong("deltaSize"),
+                it.optString("deltaSha256").takeIf { s -> s.isNotEmpty() },
             )
         },
         o.optString("author"),

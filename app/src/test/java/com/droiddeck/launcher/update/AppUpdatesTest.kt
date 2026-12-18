@@ -459,4 +459,94 @@ class AppUpdatesTest {
         val parsed = AppUpdates.readPublishedCatalog(publishedCatalog(), "com.droiddeck.launcher", 1L)
         assertEquals(listOf("main-deadbee"), parsed.previewBuilds.map { it.tag })
     }
+
+    @Test
+    fun compareVersionsHandlesCustomTSuffixes() {
+        assertTrue(AppUpdates.compareVersions("0.8.0085-T2", "0.8.0085-T3") < 0)
+        assertTrue(AppUpdates.compareVersions("0.8.0085-T10", "0.8.0085-T9") > 0)
+        assertTrue(AppUpdates.compareVersions("0.8.0086-T1", "0.8.0085-T9") > 0)
+        assertTrue(AppUpdates.compareVersions("0.8.0085-T1", "0.8.0085") > 0)
+        assertEquals(0, AppUpdates.compareVersions("0.8.0085-T3", "v0.8.0085-T3"))
+    }
+
+    @Test
+    fun readForkReleasesSelectsNewestAndMatchesIncrementalPatch() {
+        val fullSha = "1".repeat(64)
+        val deltaSha = "2".repeat(64)
+        val releases = JSONArray().apply {
+            put(JSONObject().apply {
+                put("tag_name", "0.8.0085-T2")
+                put("name", "DroidDeck 0.8.0085-T2")
+                put("body", "versionCode: 23")
+                put("draft", false)
+                put("published_at", "2026-12-18T08:00:00Z")
+                put("html_url", "https://github.com/KarlToon-FFAC/DroidDeck/releases/tag/0.8.0085-T2")
+                put("target_commitish", "custom")
+                put("assets", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("name", "DroidDeck-0.8.0085-T2.apk")
+                        put("size", 116_000_000L)
+                        put("browser_download_url", "https://github.com/KarlToon-FFAC/DroidDeck/releases/download/0.8.0085-T2/DroidDeck-0.8.0085-T2.apk")
+                    })
+                })
+            })
+            put(JSONObject().apply {
+                put("tag_name", "0.8.0085-T3")
+                put("name", "DroidDeck 0.8.0085-T3")
+                put("body", "Incremental updates (versionCode: 24)")
+                put("draft", false)
+                put("published_at", "2026-12-18T09:00:00Z")
+                put("html_url", "https://github.com/KarlToon-FFAC/DroidDeck/releases/tag/0.8.0085-T3")
+                put("target_commitish", "custom")
+                put("assets", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("name", "DroidDeck-0.8.0085-T3.apk")
+                        put("size", 116_500_000L)
+                        put("browser_download_url", "https://github.com/KarlToon-FFAC/DroidDeck/releases/download/0.8.0085-T3/DroidDeck-0.8.0085-T3.apk")
+                    })
+                    put(JSONObject().apply {
+                        put("name", "DroidDeck-0.8.0085-T3.from-0.8.0085-T2.dddp")
+                        put("size", 4_200_000L)
+                        put("browser_download_url", "https://github.com/KarlToon-FFAC/DroidDeck/releases/download/0.8.0085-T3/DroidDeck-0.8.0085-T3.from-0.8.0085-T2.dddp")
+                    })
+                    put(JSONObject().apply {
+                        put("name", "SHA256SUMS-0.8.0085-T3.txt")
+                        put("size", 200L)
+                        put("browser_download_url", "https://github.com/KarlToon-FFAC/DroidDeck/releases/download/0.8.0085-T3/SHA256SUMS-0.8.0085-T3.txt")
+                    })
+                })
+            })
+        }
+        val sumsText = "$fullSha  DroidDeck-0.8.0085-T3.apk\n$deltaSha  DroidDeck-0.8.0085-T3.from-0.8.0085-T2.dddp\n"
+        val cat = AppUpdates.readForkReleases(
+            releases = releases,
+            packageName = "com.droiddeck.launcher",
+            currentVersion = "0.8.0085-T2",
+            currentVersionCode = 23,
+            checkedAt = 1234L,
+            fetchText = { sumsText },
+        )
+        val rel = cat.stable
+        assertNotNull(rel)
+        assertEquals("0.8.0085-T3", rel!!.version)
+        assertEquals(24, rel.versionCode)
+        val apk = rel.apk!!
+        assertEquals(fullSha, apk.sha256)
+        assertTrue(apk.hasDelta)
+        assertEquals(4_200_000L, apk.effectiveSize)
+        assertEquals(deltaSha, apk.deltaSha256)
+        assertEquals("DroidDeck-0.8.0085-T3.from-0.8.0085-T2.dddp", apk.deltaName)
+
+        // When installed version has no matching patch, falls back cleanly to full APK
+        val catNoDelta = AppUpdates.readForkReleases(
+            releases = releases,
+            packageName = "com.droiddeck.launcher",
+            currentVersion = "0.8.0084-T1",
+            currentVersionCode = 20,
+            checkedAt = 1234L,
+            fetchText = { sumsText },
+        )
+        assertFalse(catNoDelta.stable!!.apk!!.hasDelta)
+        assertEquals(116_500_000L, catNoDelta.stable!!.apk!!.effectiveSize)
+    }
 }

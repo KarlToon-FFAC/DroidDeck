@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.Downloader
@@ -18,6 +19,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 object SelfInstaller {
+    private const val TAG = "SelfInstaller"
     const val ACTION_STATUS = "com.droiddeck.launcher.update.INSTALL_STATUS"
 
     fun canInstall(context: Context): Boolean =
@@ -28,24 +30,81 @@ object SelfInstaller {
 
     fun download(context: Context, apk: AppUpdates.Apk, progress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, "updates")
-        dir.listFiles()?.forEach { if (it.name != apk.name) FileUtils.delete(it) }
+        val keep = setOfNotNull(apk.name, apk.deltaName)
+        dir.listFiles()?.forEach { if (it.name !in keep) FileUtils.delete(it) }
         dir.mkdirs()
         val target = File(dir, apk.name)
-        val ok = Downloader.downloadFile(apk.url, target, true, apk.sha256) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
+
+        // Reuse an already-downloaded and valid target APK if present.
+        if (target.isFile && (apk.size <= 0L || target.length() == apk.size) &&
+            (apk.sha256.isEmpty() || apk.sha256.equals(Hashes.sha256(target), ignoreCase = true))
+        ) {
+            val cachedOk = runCatching { validateDownloaded(context, target, apk) }.isSuccess
+            if (cachedOk) {
+                progress(100)
+                return target
+            }
+            FileUtils.delete(target)
+        }
+
+        // Prefer incremental delta patch against the installed APK, with automatic full-APK fallback.
+        val deltaUrl = apk.deltaUrl
+        val baseApk = runCatching { context.applicationInfo?.sourceDir?.let(::File) }.getOrNull()
+        if (apk.hasDelta && deltaUrl != null && baseApk != null && baseApk.isFile) {
+            val patchFile = File(dir, apk.deltaName ?: "${apk.name}.dddp")
+            try {
+                val ok = Downloader.downloadFile(
+                    deltaUrl,
+                    patchFile,
+                    true,
+                    apk.deltaSha256?.takeIf { it.isNotEmpty() },
+                ) { f -> progress(if (f < 0f) -1 else (f * 85f).toInt().coerceIn(0, 85)) }
+                if (!ok) throw IOException("Delta patch download failed")
+                if (apk.deltaSize > 0L && patchFile.length() != apk.deltaSize) {
+                    throw IOException("Delta patch size mismatch")
+                }
+                if (!apk.deltaSha256.isNullOrEmpty() && !apk.deltaSha256.equals(Hashes.sha256(patchFile), ignoreCase = true)) {
+                    throw IOException("Delta patch checksum mismatch")
+                }
+                AppDeltaPatcher.apply(baseApk, patchFile, target) { p ->
+                    progress((85 + (p * 15f).toInt()).coerceIn(85, 100))
+                }
+                verifyTarget(context, target, apk)
+                FileUtils.delete(patchFile)
+                progress(100)
+                return target
+            } catch (e: Exception) {
+                Log.w(TAG, "Incremental update failed, falling back to full APK: ${e.message}", e)
+                FileUtils.delete(patchFile)
+                FileUtils.delete(target)
+                progress(0)
+            }
+        }
+
+        val ok = Downloader.downloadFile(
+            apk.url,
+            target,
+            true,
+            apk.sha256.takeIf { it.isNotEmpty() },
+        ) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
         if (!ok) throw IOException(context.getString(R.string.selfinst_download_failed))
         try {
-            if (apk.size > 0 && target.length() != apk.size) {
-                throw IOException(context.getString(R.string.selfinst_size_mismatch))
-            }
-            if (!apk.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
-                throw IOException(context.getString(R.string.selfinst_checksum_mismatch))
-            }
-            validateDownloaded(context, target, apk)
+            verifyTarget(context, target, apk)
         } catch (e: Exception) {
             FileUtils.delete(target)
             throw e
         }
         return target
+    }
+
+    private fun verifyTarget(context: Context, target: File, apk: AppUpdates.Apk) {
+        if (apk.size > 0 && target.length() != apk.size) {
+            throw IOException(context.getString(R.string.selfinst_size_mismatch))
+        }
+        if (apk.sha256.isNotEmpty() && !apk.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
+            throw IOException(context.getString(R.string.selfinst_checksum_mismatch))
+        }
+        validateDownloaded(context, target, apk)
     }
 
     private fun validateDownloaded(context: Context, file: File, apk: AppUpdates.Apk) {
@@ -68,7 +127,7 @@ object SelfInstaller {
         }
         @Suppress("DEPRECATION")
         val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-        if (code != apk.versionCode.toLong()) {
+        if (apk.versionCode > 0 && code != apk.versionCode.toLong()) {
             throw IOException(context.getString(R.string.selfinst_version_mismatch, code, apk.versionCode))
         }
         if (code < BuildConfig.VERSION_CODE.toLong()) {
@@ -83,28 +142,37 @@ object SelfInstaller {
     }
 
     @Suppress("DEPRECATION")
-    internal fun archiveSignerDigests(info: android.content.pm.PackageInfo): List<String> {
-        val certs = (if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else null) ?: info.signatures
-        return certs.orEmpty().map { cert ->
-            MessageDigest.getInstance("SHA-256").digest(cert.toByteArray()).joinToString("") { "%02x".format(it) }
+    fun archiveSignerDigests(info: android.content.pm.PackageInfo): List<String> {
+        val certs = if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+            val s = info.signingInfo!!
+            if (s.hasMultipleSigners()) s.apkContentsSigners else s.signingCertificateHistory
+        } else {
+            info.signatures
+        } ?: return emptyList()
+        return certs.map {
+            MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) }
         }
     }
 
-    fun install(context: Context, apk: File, packageName: String = context.packageName, action: String = ACTION_STATUS,
-                onSession: (Int) -> Unit = {}) {
+    fun install(
+        context: Context,
+        apk: File,
+        appPackageName: String = context.packageName,
+        action: String = ACTION_STATUS,
+        onSession: (Int) -> Unit,
+    ) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(packageName)
+            setAppPackageName(appPackageName)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
-            // A session that fails before commit is abandoned, so a retry doesn't leave a staged install behind.
             try {
                 apk.inputStream().use { input ->
                     session.openWrite("base.apk", 0, apk.length()).use { out ->
-                        input.copyTo(out, 1 shl 16)
+                        input.copyTo(out)
                         session.fsync(out)
                     }
                 }
