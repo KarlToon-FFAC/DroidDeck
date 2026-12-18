@@ -32,7 +32,10 @@ class BuildWatermarkTest {
     }
 
     @Test
-    fun localBuildHasNoWatermark() {
-        assertNull(BuildWatermark.lines(pr = 0, ci = false, commit = "abcdef0123", title = "", branch = "feat/thing"))
+    fun localBuildShowsBranch() {
+        assertEquals(
+            listOf("LOCAL | abcdef0", "feat/thing"),
+            BuildWatermark.lines(pr = 0, ci = false, commit = "abcdef0123", title = "", branch = "feat/thing"),
+        )
     }
 }

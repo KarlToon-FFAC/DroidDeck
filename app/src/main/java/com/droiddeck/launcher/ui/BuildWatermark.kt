@@ -65,8 +65,7 @@ object BuildWatermark {
         title: String = BuildConfig.PR_TITLE,
         branch: String = BuildConfig.BUILD_BRANCH,
     ): List<String>? {
-        // Custom fork builds never show the LOCAL watermark, whether built locally or in CI.
-        if (pr <= 0) return null
+        if (ci && pr <= 0) return null
         val hash = commit.take(7).ifEmpty { "unknown" }
         val head = if (pr > 0) "PR-$pr | $hash" else "LOCAL | $hash"
         val detail = (if (pr > 0) title else branch).trim()
