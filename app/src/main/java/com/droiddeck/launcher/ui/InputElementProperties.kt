@@ -38,8 +38,14 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
                 withContext(Dispatchers.IO) { InputButtonImages.import(context.applicationContext, uri) }?.let { change(current.copy(icon = 0, image = it)) }
             }
         }
-        ToggleRow(host, "element-toggle", stringResource(R.string.input_toggle_button), stringResource(R.string.input_toggle_button_hint), element.toggle) { onChange(element.copy(toggle = it)) }
-        ToggleRow(host, "element-turbo", stringResource(R.string.input_turbo_button), stringResource(R.string.input_turbo_button_hint), element.turbo) { onChange(element.copy(turbo = it)) }
+        ToggleRow(host, "element-toggle", stringResource(R.string.input_toggle_button), stringResource(R.string.input_toggle_button_hint), element.toggle) { onChange(if (it) element.copy(toggle = true, slideStick = SlideStickTarget.NONE) else element.copy(toggle = false)) }
+        ToggleRow(host, "element-turbo", stringResource(R.string.input_turbo_button), stringResource(R.string.input_turbo_button_hint), element.turbo) { onChange(if (it) element.copy(turbo = true, slideStick = SlideStickTarget.NONE) else element.copy(turbo = false)) }
+        ChoiceRow(host, "element-slide-stick", stringResource(R.string.input_slide_stick), stringResource(R.string.input_slide_stick_hint),
+            SlideStickTarget.entries.map { it to stringResource(when (it) { SlideStickTarget.LEFT -> R.string.input_slide_stick_left; SlideStickTarget.RIGHT -> R.string.input_slide_stick_right; SlideStickTarget.NONE -> R.string.input_slide_stick_off }) },
+            element.slideStick) { target ->
+            // Sliding steers a stick while the button stays held, which toggle and turbo cannot share.
+            onChange(if (target == SlideStickTarget.NONE) element.copy(slideStick = target) else element.copy(slideStick = target, toggle = false, turbo = false))
+        }
         ChoiceRow(host, "element-shape", stringResource(R.string.input_button_shape), null,
             InputButtonShape.entries.map { it to stringResource(when (it) { InputButtonShape.ROUNDED -> R.string.input_shape_rounded; InputButtonShape.PILL -> R.string.input_shape_pill; InputButtonShape.CIRCLE -> R.string.input_shape_circle; InputButtonShape.RECTANGLE -> R.string.input_shape_rectangle }) },
             element.buttonShape) { onChange(element.copy(buttonShape = it)) }
