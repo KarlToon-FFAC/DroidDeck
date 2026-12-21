@@ -34,6 +34,11 @@ import com.droiddeck.launcher.input.InputSurfaceSource
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.TouchHoldLeftState
+import com.droiddeck.launcher.input.ButtonSlideStick
+import com.droiddeck.launcher.input.SlideStickScheduler
+import com.droiddeck.launcher.input.SlideStickTarget
+import com.droiddeck.launcher.input.slideStickRadius
+import com.droiddeck.launcher.input.SLIDE_STICK_DEAD_ZONE
 import com.droiddeck.launcher.input.InputButtonIcons
 import com.droiddeck.launcher.input.InputButtonShape
 import com.droiddeck.launcher.input.InputButtonImages
@@ -105,7 +110,7 @@ class InputSurfaceView(
             val target = elementAt(event.getX(index), event.getY(index))
             taken = target != null
             when {
-                target is HoldButton -> { owners[pointer] = target; target.press(pointer, true) }
+                target is HoldButton -> { owners[pointer] = target; target.press(pointer, true); target.slideDown(pointer, event.getX(index), event.getY(index)) }
                 target != null && !(target is StickView && target in owners.values) -> owners[pointer] = target
             }
         }
@@ -119,18 +124,27 @@ class InputSurfaceView(
             }
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            (owners.remove(pointer) as? HoldButton)?.press(pointer, false, event.flags and MotionEvent.FLAG_CANCELED != 0)
+            (owners.remove(pointer) as? HoldButton)?.let {
+                val cancelled = event.flags and MotionEvent.FLAG_CANCELED != 0
+                it.press(pointer, false, cancelled)
+                it.slideUp(pointer, cancelled)
+            }
         }
         return taken
     }
 
     private fun slide(pointer: Int, x: Float, y: Float) {
         val owner = owners[pointer]
+        if (owner is HoldButton && owner.slideStick) { owner.slideMove(pointer, x, y); return }
         if (owner != null && owner !is HoldButton) return
         val over = elementAt(x, y) as? HoldButton
         if (over === owner) return
         (owner as? HoldButton)?.press(pointer, false, cancelled = true)
-        if (over == null) owners.remove(pointer) else { owners[pointer] = over; over.press(pointer, true) }
+        if (over == null) owners.remove(pointer) else {
+            owners[pointer] = over; over.press(pointer, true)
+            // Sliding onto a slide-stick button starts its stick from where the finger entered it.
+            over.slideDown(pointer, x, y)
+        }
     }
 
     private fun cancelOwners(event: MotionEvent) {
@@ -235,9 +249,11 @@ class InputSurfaceView(
                     canvas.restoreToCount(saved)
                 }
                 super.dispatchDraw(canvas)
+                for (i in 0 until childCount) (getChildAt(i) as? HoldButton)?.drawSlideStick(canvas)
             }
         }
         canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || it.adaptiveStick) }
+        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE }
         for (element in customLayout) {
             val source = pad?.let { InputSurfaceSource(it, inputRole, element).also { s -> elementSources += s } }
             canvas.addView(when (element.kind) {
@@ -450,6 +466,74 @@ class InputSurfaceView(
         private val touchHoldStroke = Paint(Paint.ANTI_ALIAS_FLAG)
 
         val highlighted get() = if (element.toggle) source?.latched == true else down
+        val slideStick get() = element.slideStick != SlideStickTarget.NONE &&
+            (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER)
+        // Main-looper handler rather than View.postDelayed: a view that is not attached yet would queue the centring.
+        private val slideScheduler = object : SlideStickScheduler {
+            override fun postDelayed(delayMs: Long, action: () -> Unit): Any = Runnable { action() }.also { slideHandler.postDelayed(it, delayMs) }
+            override fun cancel(token: Any) { slideHandler.removeCallbacks(token as Runnable) }
+        }
+        private val slide by lazy(LazyThreadSafetyMode.NONE) {
+            ButtonSlideStick(slideScheduler,
+                pressButton = { if (!down) { pointers.add(SLIDE_HOLD); set(true) } },
+                releaseButton = { cancelled -> pointers.remove(SLIDE_HOLD); set(pointers.isNotEmpty(), cancelled) },
+                stick = { x, y -> source?.slideStick(element.slideStick, x, y) })
+        }
+        private val slideHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        private var slideFingerX = 0f
+        private var slideFingerY = 0f
+        private val slideRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val slideDot = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        /** [x], [y] are in this surface's coordinates. */
+        fun slideDown(pointer: Int, x: Float, y: Float) {
+            if (!slideStick || pointer < 0 || slide.active) return
+            slide.down(pointer, x, y, slideStickRadius(min(width, height).toFloat(), density))
+            slideFingerX = x; slideFingerY = y
+            customCanvas?.invalidate()
+        }
+
+        fun slideMove(pointer: Int, x: Float, y: Float) {
+            if (!slideStick || !slide.active || pointer != slide.pointer) return
+            slide.move(pointer, x, y)
+            slideFingerX = x; slideFingerY = y
+            customCanvas?.invalidate()
+        }
+
+        fun slideUp(pointer: Int, cancelled: Boolean) {
+            if (!slideStick || !slide.active || pointer != slide.pointer) return
+            if (cancelled) slide.cancel() else slide.up(pointer)
+            customCanvas?.invalidate()
+        }
+
+        private fun slideCancel() {
+            if (!slideStick) return
+            slide.cancel()
+            customCanvas?.invalidate()
+        }
+
+        /** Draws the guide ring and direction dot around the press point, in the parent canvas so nothing clips it. */
+        fun drawSlideStick(canvas: Canvas) {
+            if (!slideStick || !slide.active) return
+            val canvasView = customCanvas ?: return
+            val ox = slide.originX - originX(canvasView)
+            val oy = slide.originY - originY(canvasView)
+            val r = slide.radius
+            slideRing.color = Color.argb(0xB0, 0xF2, 0xF4, 0xF7)
+            slideRing.strokeWidth = 1.5f * density
+            canvas.drawCircle(ox, oy, r, slideRing)
+            slideRing.strokeWidth = density
+            slideRing.color = Color.argb(0x70, 0xF2, 0xF4, 0xF7)
+            canvas.drawCircle(ox, oy, r * SLIDE_STICK_DEAD_ZONE, slideRing)
+            var dx = slideFingerX - slide.originX
+            var dy = slideFingerY - slide.originY
+            val length = hypot(dx, dy)
+            if (length > r) { dx *= r / length; dy *= r / length }
+            slideRing.color = ACCENT
+            canvas.drawLine(ox, oy, ox + dx, oy + dy, slideRing)
+            slideDot.color = ACCENT
+            canvas.drawCircle(ox + dx, oy + dy, 10f * density, slideDot)
+        }
         private val touchHoldToggle get() = source?.action is InputAction.TouchHoldLeft
         private val touchHoldListener: () -> Unit = { postInvalidate() }
 
@@ -523,11 +607,11 @@ class InputSurfaceView(
             set(pointers.isNotEmpty(), cancelled, touch = pointer >= 0)
         }
 
-        fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release() }
+        fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release(); slideCancel() }
 
         fun cancelTouches() {
             pointers.removeAll { it >= 0 }
-            if (pointers.isEmpty()) cancel()
+            if (pointers.isEmpty()) cancel() else slideCancel()
         }
 
         private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
@@ -892,6 +976,7 @@ class InputSurfaceView(
         private const val PANEL_REACH = 0.30f
         private const val HIT_SLACK = 0.25f
         private const val ADAPTIVE_CLEARANCE_PX = 5f
+        private const val SLIDE_HOLD = Int.MIN_VALUE
         private val ADAPTIVE_REACH = 1.4f * kotlin.math.sqrt(1.5f)
 
 

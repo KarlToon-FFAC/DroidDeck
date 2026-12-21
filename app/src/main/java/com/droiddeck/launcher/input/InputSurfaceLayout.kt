@@ -39,6 +39,7 @@ data class InputSurfaceElement(
     val alwaysShown: Boolean = false,
     val adaptiveCapture: Boolean? = null,
     val turbo: Boolean = false,
+    val slideStick: SlideStickTarget = SlideStickTarget.NONE,
 ) {
     // Old layouts encoded Adaptive sticks as Floating + Hide when idle.
     val adaptiveStick get() = kind == InputElementKind.STICK && floating && (adaptiveCapture ?: hideWhenIdle)

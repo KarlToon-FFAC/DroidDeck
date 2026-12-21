@@ -49,7 +49,7 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
         private set
     var onStateChanged: () -> Unit = {}
     private fun resetLatch() { latched = false; latchBlocked = fingerDown; stopTurbo(); onStateChanged() }
-    private val snapshot: () -> Unit = { releaseNative(); resetLatch(); if (element.toggle || element.turbo) route?.release() }
+    private val snapshot: () -> Unit = { releaseNative(); resetLatch(); releaseSlide(); if (element.toggle || element.turbo) route?.release() }
 
     init { router?.beforeProfileChange(snapshot) }
 
@@ -114,6 +114,44 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
         nativePad = toPad; nativeDeck = toDeck
     }
 
+    // "Slide controls stick": a separate channel that drives the left or right stick while this button is held.
+    private val slideOwner = Any()
+    private val slideDeck = DeckControls.source(role, routed = true)
+    private var slideRoute: InputRouter.Channel? = null
+    private var slideControl: InputControl? = null
+    private var slidePad = false
+    private var slideDeckActive = false
+
+    fun slideStick(target: SlideStickTarget, x: Float, y: Float) {
+        if (closed) return
+        val control = target.control ?: return
+        if (slideControl != control) {
+            releaseSlide()
+            slideControl = control
+            slideRoute = router?.channel(role, control)
+        }
+        val timing = InputTiming.begin()
+        val route = slideRoute
+        val out = if (router == null) control else route?.update(x, y, x != 0f || y != 0f)
+        val toPad = out?.isPad == true
+        val toDeck = out != null && !out.isPad
+        if (toPad || slidePad) writePad(slideOwner, out) { state ->
+            state.clear()
+            if (toPad) state.add(out, x, y)
+        }
+        if (toDeck || slideDeckActive) slideDeck.native(if (toDeck) out else null, x, y, false)
+        slidePad = toPad; slideDeckActive = toDeck
+        InputTiming.end(timing)
+    }
+
+    private fun releaseSlide() {
+        if (slidePad) pad.releaseTouch(slideOwner)
+        if (slideDeckActive) slideDeck.release()
+        slidePad = false; slideDeckActive = false
+        slideRoute?.close(); slideRoute = null
+        slideControl = null
+    }
+
     fun cancel() {
         if (closed) return
         route?.takeIf { it.action is InputAction.Command }?.release()
@@ -155,11 +193,12 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
         router?.removeSnapshot(snapshot)
         releaseNative(); resetLatch()
         route?.close(); clickRoute?.close(); gestureWheel?.close(); gestureRight?.close(); gestureMiddle?.close(); deck.close(); clickDeck.close()
+        releaseSlide(); slideDeck.close()
     }
 
     fun release() {
         if (closed) return
-        releaseNative(); resetLatch()
+        releaseNative(); resetLatch(); releaseSlide()
         route?.release(); clickRoute?.release(); gestureWheel?.release(); gestureRight?.release(); gestureMiddle?.release()
     }
 

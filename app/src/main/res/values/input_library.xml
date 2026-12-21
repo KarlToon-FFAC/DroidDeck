@@ -117,6 +117,11 @@
     <string name="input_toggle_button_hint">Tap to hold, tap again to release. Opening a menu or switching profiles releases the button.</string>
     <string name="input_turbo_button">Turbo</string>
     <string name="input_turbo_button_hint">Presses the button about ten times a second while you hold it.</string>
+    <string name="input_slide_stick">Slide controls stick</string>
+    <string name="input_slide_stick_hint">Hold this button and slide in any direction to move the chosen stick; the button stays pressed until you lift your finger. When you lift, the button is released first and the stick returns to centre a moment later. Not combined with Toggle button or Turbo.</string>
+    <string name="input_slide_stick_off">Off</string>
+    <string name="input_slide_stick_left">Left stick</string>
+    <string name="input_slide_stick_right">Right stick</string>
     <string name="input_button_shape">Shape</string>
     <string name="input_shape_rounded">Rounded</string>
     <string name="input_shape_pill">Pill</string>
