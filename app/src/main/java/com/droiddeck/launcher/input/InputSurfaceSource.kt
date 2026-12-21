@@ -19,6 +19,7 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
     val pointer get() = route?.action is InputAction.Pointer
     val mouseGestures get() = element.mouseGestures && pointer
     val directions get() = route?.action as? InputAction.Directions
+    val action get() = route?.action
 
     fun gestureContact(touching: Boolean) { if (!closed) route?.update(0f, 0f, touching) }
     fun pointerDelta(dx: Float, dy: Float) {
@@ -52,7 +53,7 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
 
     init { router?.beforeProfileChange(snapshot) }
 
-    private val pulses get() = route?.action !is InputAction.Command && route?.action !is InputAction.Disabled
+    private val pulses get() = route?.action !is InputAction.Command && route?.action !is InputAction.Disabled && route?.action !is InputAction.TouchHoldLeft
     private var turboHeld = false
     private var turboOn = false
     private var turboY = 0f

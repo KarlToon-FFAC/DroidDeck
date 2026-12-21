@@ -33,6 +33,7 @@ import com.droiddeck.launcher.input.pointerSubset
 import com.droiddeck.launcher.input.InputSurfaceSource
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputAction
+import com.droiddeck.launcher.input.TouchHoldLeftState
 import com.droiddeck.launcher.input.InputButtonIcons
 import com.droiddeck.launcher.input.InputButtonShape
 import com.droiddeck.launcher.input.InputButtonImages
@@ -445,10 +446,34 @@ class InputSurfaceView(
             if (file.isFile) BitmapFactory.decodeFile(file.path, options) else null
         }
         private val imageRect = RectF()
+        private val touchHoldFill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val touchHoldStroke = Paint(Paint.ANTI_ALIAS_FLAG)
 
         val highlighted get() = if (element.toggle) source?.latched == true else down
+        private val touchHoldToggle get() = source?.action is InputAction.TouchHoldLeft
+        private val touchHoldListener: () -> Unit = { postInvalidate() }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (touchHoldToggle) TouchHoldLeftState.addListener(touchHoldListener)
+        }
+
+        override fun onDetachedFromWindow() {
+            if (touchHoldToggle) TouchHoldLeftState.removeListener(touchHoldListener)
+            cancel(); super.onDetachedFromWindow()
+        }
 
         override fun onDraw(canvas: Canvas) {
+            if (touchHoldToggle) {
+                val active = TouchHoldLeftState.active
+                val inset = 1.5f * density
+                rect.set(inset, inset, width - inset, height - inset)
+                val radius = when (element.buttonShape) { InputButtonShape.CIRCLE, InputButtonShape.PILL -> min(width, height) / 2f; InputButtonShape.RECTANGLE -> 2 * density; else -> CORNER * density }
+                val label = if (!element.showLabel) "" else if (active) context.getString(R.string.touch_hold_left_on)
+                    else element.name.takeUnless { it == element.control.label } ?: context.getString(R.string.touch_hold_left)
+                TouchHoldLeftStyle.draw(canvas, rect, radius, active, density, label, touchHoldFill, touchHoldStroke, labelPaint)
+                return
+            }
             val lit = highlighted
             val classic = classic(element)
             val kit = artwork
@@ -504,8 +529,6 @@ class InputSurfaceView(
             pointers.removeAll { it >= 0 }
             if (pointers.isEmpty()) cancel()
         }
-
-        override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
         private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {
             if (down == pressed) return

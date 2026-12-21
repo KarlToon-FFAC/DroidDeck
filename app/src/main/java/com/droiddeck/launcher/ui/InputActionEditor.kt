@@ -30,7 +30,7 @@ internal class InputActionDraft(initial: InputAction) {
             is InputAction.Native -> "native"; InputAction.Disabled -> "disabled"
             is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command"
             is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"
-            is InputAction.Directions -> "directions"; is InputAction.Keys -> "keys"
+            is InputAction.Directions -> "directions"; InputAction.TouchHoldLeft -> "touch-hold-left"; is InputAction.Keys -> "keys"
         }
     }
 }
@@ -88,16 +88,18 @@ internal fun InputActionFields(
         2 -> Text(stringResource(R.string.input_disabled_hint), Modifier.padding(16.dp))
         else -> {
             val types = listOf("keys" to stringResource(R.string.input_keys), "mouse" to stringResource(R.string.input_mouse_click),
-                "command" to stringResource(R.string.input_command)) + if (control.dimensions == 2) listOf(
+                "command" to stringResource(R.string.input_command)) +
+                (if (element != null && !click) listOf("touch-hold-left" to stringResource(R.string.touch_hold_left_action)) else emptyList()) + if (control.dimensions == 2) listOf(
                 "pointer" to stringResource(R.string.input_pointer), "scroll" to stringResource(R.string.input_scroll),
                 "directions" to stringResource(R.string.input_direction_keys)) else emptyList()
-            val type = when (draft.action) { is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command";
+            val type = when (draft.action) { is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command"; InputAction.TouchHoldLeft -> "touch-hold-left";
                 is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"; is InputAction.Directions -> "directions"; else -> "keys" }
             SettingsGroup(stringResource(R.string.input_action)) {
                 ChoiceRow(host, "action-type", stringResource(R.string.input_action), null, types, type) {
                     draft.switch(it) { when (it) { "mouse" -> InputAction.MouseButton(272); "command" -> InputAction.Command(InputCommand.MENU);
                         "pointer" -> InputAction.Pointer(); "scroll" -> InputAction.Scroll();
-                        "directions" -> InputAction.Directions(103, 106, 108, 105); else -> InputAction.Keys(listOf(28)) } }
+                        "directions" -> InputAction.Directions(103, 106, 108, 105); "touch-hold-left" -> InputAction.TouchHoldLeft
+                        else -> InputAction.Keys(listOf(28)) } }
                 }
                 if (!click && draft.action !is InputAction.Pointer && draft.action !is InputAction.Scroll && draft.action !is InputAction.Directions) {
                     val hint = when {
@@ -113,6 +115,8 @@ internal fun InputActionFields(
                     is InputAction.Keys -> ActionRow(stringResource(R.string.input_keys), actionLabel(action), stringResource(R.string.ctrl_edit), { keys = true })
                     is InputAction.MouseButton -> ChoiceRow(host, "mouse-button", stringResource(R.string.input_mouse_click), null,
                         (272..274).map { it to actionLabel(InputAction.MouseButton(it)) }, action.code) { draft.action = InputAction.MouseButton(it) }
+                    InputAction.TouchHoldLeft -> Text(stringResource(R.string.touch_hold_left_action_hint), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     is InputAction.Command -> ChoiceRow(host, "command", stringResource(R.string.input_command), null,
                         InputCommand.entries.map { it to commandLabel(it) }, action.command) { draft.action = InputAction.Command(it) }
                     is InputAction.Pointer -> {

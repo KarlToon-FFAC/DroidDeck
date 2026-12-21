@@ -32,6 +32,8 @@ sealed interface InputAction {
     data class Directions(val up: Int, val right: Int, val down: Int, val left: Int, val diagonals: List<Int>? = null) : InputAction
     data class Pointer(val speed: Float = 900f) : InputAction
     data class Scroll(val speed: Float = 10f, val horizontal: Boolean = false) : InputAction
+    /** Toggles "touch holds the left mouse button" for the running session. */
+    data object TouchHoldLeft : InputAction
 }
 
 data class InputProfile(
