@@ -11,6 +11,7 @@ interface InputOutput {
     fun command(command: InputCommand)
     fun command(command: InputCommand, role: InputRole) = command(command)
     fun requestMotion()
+    fun touchHoldLeftToggle() {}
 }
 
 class InputRouter(private val output: InputOutput) {
@@ -235,6 +236,7 @@ class InputRouter(private val output: InputOutput) {
                             is InputAction.Keys -> if (down) a.codes.forEach { key(it, true) } else a.codes.asReversed().forEach { key(it, false) }
                             is InputAction.MouseButton -> button(a.code, down)
                             is InputAction.Command -> if (!down) output.command(a.command, role)
+                            InputAction.TouchHoldLeft -> if (down) output.touchHoldLeftToggle()
                             else -> Unit
                         }
                     }

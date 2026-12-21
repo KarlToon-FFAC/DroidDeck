@@ -5297,4 +5297,11 @@
     <string name="comp_games_none">No game has its own settings yet.</string>
     <string name="comp_games_add">Add a game</string>
     <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
+    <string name="touch_hold_left">Hold left click</string>
+    <string name="touch_hold_left_on">Hold left click ON</string>
+    <string name="touch_hold_left_hint">While on, touching the game screen presses and holds the left mouse button until the finger lifts. Sliding to aim keeps it held.</string>
+    <string name="touch_hold_left_button">Show hold-left-click floating button</string>
+    <string name="touch_hold_left_button_hint">A draggable switch on the game screen. Tap it to turn hold left click on or off; drag it to move it.</string>
+    <string name="touch_hold_left_action">Touch hold left click (toggle)</string>
+    <string name="touch_hold_left_action_hint">Pressing this button turns on or off the mode where touching the screen holds the left mouse button. It never clicks in the game.</string>
 </resources>
