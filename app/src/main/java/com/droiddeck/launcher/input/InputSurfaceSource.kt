@@ -53,7 +53,8 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
 
     init { router?.beforeProfileChange(snapshot) }
 
-    private val pulses get() = route?.action !is InputAction.Command && route?.action !is InputAction.Disabled && route?.action !is InputAction.TouchHoldLeft
+    private val pulses get() = route?.action !is InputAction.Command && route?.action !is InputAction.Disabled &&
+        route?.action !is InputAction.TouchHoldLeft && route?.action !is InputAction.SlideStick
     private var turboHeld = false
     private var turboOn = false
     private var turboY = 0f

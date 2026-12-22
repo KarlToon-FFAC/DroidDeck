@@ -34,11 +34,12 @@ import com.droiddeck.launcher.input.InputSurfaceSource
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.TouchHoldLeftState
+import com.droiddeck.launcher.input.TouchHoldTrigger
+import com.droiddeck.launcher.input.shouldMoveCursor
 import com.droiddeck.launcher.input.ButtonSlideStick
 import com.droiddeck.launcher.input.SlideStickScheduler
 import com.droiddeck.launcher.input.SlideStickTarget
 import com.droiddeck.launcher.input.slideStickRadius
-import com.droiddeck.launcher.input.SLIDE_STICK_DEAD_ZONE
 import com.droiddeck.launcher.input.InputButtonIcons
 import com.droiddeck.launcher.input.InputButtonShape
 import com.droiddeck.launcher.input.InputButtonImages
@@ -110,7 +111,7 @@ class InputSurfaceView(
             val target = elementAt(event.getX(index), event.getY(index))
             taken = target != null
             when {
-                target is HoldButton -> { owners[pointer] = target; target.press(pointer, true); target.slideDown(pointer, event.getX(index), event.getY(index)) }
+                target is HoldButton -> { owners[pointer] = target; target.press(pointer, true); target.slideDown(pointer, event.getX(index), event.getY(index)); target.holdDragDown(pointer, event.getX(index), event.getY(index)) }
                 target != null && !(target is StickView && target in owners.values) -> owners[pointer] = target
             }
         }
@@ -128,6 +129,7 @@ class InputSurfaceView(
                 val cancelled = event.flags and MotionEvent.FLAG_CANCELED != 0
                 it.press(pointer, false, cancelled)
                 it.slideUp(pointer, cancelled)
+                it.holdDragUp(pointer)
             }
         }
         return taken
@@ -136,6 +138,7 @@ class InputSurfaceView(
     private fun slide(pointer: Int, x: Float, y: Float) {
         val owner = owners[pointer]
         if (owner is HoldButton && owner.slideStick) { owner.slideMove(pointer, x, y); return }
+        if (owner is HoldButton && owner.holdDragLeft) { owner.holdDragMove(pointer, x, y); return }
         if (owner != null && owner !is HoldButton) return
         val over = elementAt(x, y) as? HoldButton
         if (over === owner) return
@@ -144,6 +147,7 @@ class InputSurfaceView(
             owners[pointer] = over; over.press(pointer, true)
             // Sliding onto a slide-stick button starts its stick from where the finger entered it.
             over.slideDown(pointer, x, y)
+            over.holdDragDown(pointer, x, y)
         }
     }
 
@@ -253,7 +257,6 @@ class InputSurfaceView(
             }
         }
         canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || it.adaptiveStick) }
-        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE }
         for (element in customLayout) {
             val source = pad?.let { InputSurfaceSource(it, inputRole, element).also { s -> elementSources += s } }
             canvas.addView(when (element.kind) {
@@ -264,6 +267,7 @@ class InputSurfaceView(
                 else -> HoldButton(context, element, source)
             }.apply { tag = element; contentDescription = element.name; styleElement(this); source?.onStateChanged = { postInvalidate() } })
         }
+        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE } && elementSources.none { it.action is InputAction.SlideStick }
         content.addView(canvas, FrameLayout.LayoutParams(-1, -1))
         customCanvas = canvas
     }
@@ -466,7 +470,14 @@ class InputSurfaceView(
         private val touchHoldStroke = Paint(Paint.ANTI_ALIAS_FLAG)
 
         val highlighted get() = if (element.toggle) source?.latched == true else down
-        val slideStick get() = element.slideStick != SlideStickTarget.NONE &&
+        private val activeSlideStick: InputAction.SlideStick?
+            get() {
+                if (element.kind != InputElementKind.BUTTON && element.kind != InputElementKind.TRIGGER) return null
+                (source?.action as? InputAction.SlideStick)?.let { return it }
+                return element.slideStick.takeIf { it != SlideStickTarget.NONE }?.let { InputAction.SlideStick(target = it) }
+            }
+        val slideStick get() = activeSlideStick != null
+        val holdDragLeft get() = (source?.action as? InputAction.TouchHoldLeft)?.trigger == TouchHoldTrigger.HOLD_DRAG &&
             (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER)
         // Main-looper handler rather than View.postDelayed: a view that is not attached yet would queue the centring.
         private val slideScheduler = object : SlideStickScheduler {
@@ -477,18 +488,57 @@ class InputSurfaceView(
             ButtonSlideStick(slideScheduler,
                 pressButton = { if (!down) { pointers.add(SLIDE_HOLD); set(true) } },
                 releaseButton = { cancelled -> pointers.remove(SLIDE_HOLD); set(pointers.isNotEmpty(), cancelled) },
-                stick = { x, y -> source?.slideStick(element.slideStick, x, y) })
+                stick = { x, y -> activeSlideStick?.let { source?.slideStick(it.target, x, y) } })
         }
         private val slideHandler = android.os.Handler(android.os.Looper.getMainLooper())
         private var slideFingerX = 0f
         private var slideFingerY = 0f
         private val slideRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val slideDot = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var holdDragPointer = -1
+        private var holdDragOriginX = 0f
+        private var holdDragOriginY = 0f
+        private var holdDragLastX = 0f
+        private var holdDragLastY = 0f
+        private var holdDragMoving = false
+
+        fun holdDragDown(pointer: Int, x: Float, y: Float) {
+            val cfg = source?.action as? InputAction.TouchHoldLeft ?: return
+            if (!holdDragLeft || pointer < 0 || holdDragPointer >= 0) return
+            holdDragPointer = pointer
+            holdDragOriginX = x; holdDragOriginY = y
+            holdDragLastX = x; holdDragLastY = y
+            holdDragMoving = cfg.dragDeadzoneDp == 0
+        }
+
+        fun holdDragMove(pointer: Int, x: Float, y: Float) {
+            val cfg = source?.action as? InputAction.TouchHoldLeft ?: return
+            if (!holdDragLeft || pointer != holdDragPointer) return
+            val dx = x - holdDragLastX
+            val dy = y - holdDragLastY
+            holdDragLastX = x; holdDragLastY = y
+            if (!shouldMoveCursor(x - holdDragOriginX, y - holdDragOriginY, cfg.dragDeadzoneDp * density, holdDragMoving)) return
+            holdDragMoving = true
+            if (dx != 0f || dy != 0f) TouchHoldLeftState.dragFromButton?.invoke(dx, dy, cfg)
+        }
+
+        fun holdDragUp(pointer: Int) {
+            if (pointer != holdDragPointer) return
+            holdDragPointer = -1
+            holdDragMoving = false
+        }
+
+        private fun holdDragCancel() {
+            holdDragPointer = -1
+            holdDragMoving = false
+        }
 
         /** [x], [y] are in this surface's coordinates. */
         fun slideDown(pointer: Int, x: Float, y: Float) {
-            if (!slideStick || pointer < 0 || slide.active) return
-            slide.down(pointer, x, y, slideStickRadius(min(width, height).toFloat(), density))
+            val cfg = activeSlideStick ?: return
+            if (pointer < 0 || slide.active) return
+            val radius = slideStickRadius(min(width, height).toFloat(), density) * cfg.radiusScale
+            slide.down(pointer, x, y, radius, deadZone = cfg.deadZonePercent / 100f, holdMs = cfg.releaseHoldMs.toLong())
             slideFingerX = x; slideFingerY = y
             customCanvas?.invalidate()
         }
@@ -514,7 +564,8 @@ class InputSurfaceView(
 
         /** Draws the guide ring and direction dot around the press point, in the parent canvas so nothing clips it. */
         fun drawSlideStick(canvas: Canvas) {
-            if (!slideStick || !slide.active) return
+            val cfg = activeSlideStick ?: return
+            if (!cfg.showIndicator || !slide.active) return
             val canvasView = customCanvas ?: return
             val ox = slide.originX - originX(canvasView)
             val oy = slide.originY - originY(canvasView)
@@ -524,7 +575,7 @@ class InputSurfaceView(
             canvas.drawCircle(ox, oy, r, slideRing)
             slideRing.strokeWidth = density
             slideRing.color = Color.argb(0x70, 0xF2, 0xF4, 0xF7)
-            canvas.drawCircle(ox, oy, r * SLIDE_STICK_DEAD_ZONE, slideRing)
+            canvas.drawCircle(ox, oy, r * (cfg.deadZonePercent / 100f), slideRing)
             var dx = slideFingerX - slide.originX
             var dy = slideFingerY - slide.originY
             val length = hypot(dx, dy)
@@ -534,25 +585,30 @@ class InputSurfaceView(
             slideDot.color = ACCENT
             canvas.drawCircle(ox + dx, oy + dy, 10f * density, slideDot)
         }
-        private val touchHoldToggle get() = source?.action is InputAction.TouchHoldLeft
-        private val touchHoldListener: () -> Unit = { postInvalidate() }
+        private val touchHoldListener: () -> Unit = { if (source?.action is InputAction.TouchHoldLeft) postInvalidate() }
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            if (touchHoldToggle) TouchHoldLeftState.addListener(touchHoldListener)
+            if (source != null) TouchHoldLeftState.addListener(touchHoldListener)
         }
 
         override fun onDetachedFromWindow() {
-            if (touchHoldToggle) TouchHoldLeftState.removeListener(touchHoldListener)
+            if (source != null) TouchHoldLeftState.removeListener(touchHoldListener)
             cancel(); super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (touchHoldToggle) {
-                val active = TouchHoldLeftState.active
+            val holdCfg = source?.action as? InputAction.TouchHoldLeft
+            if (holdCfg != null && holdCfg.highlightActive) {
+                val active = if (holdCfg.trigger == TouchHoldTrigger.HOLD_DRAG) down
+                    else TouchHoldLeftState.active && (TouchHoldLeftState.activeTrigger == null || TouchHoldLeftState.activeTrigger == holdCfg.trigger)
                 val inset = 1.5f * density
                 rect.set(inset, inset, width - inset, height - inset)
-                val radius = when (element.buttonShape) { InputButtonShape.CIRCLE, InputButtonShape.PILL -> min(width, height) / 2f; InputButtonShape.RECTANGLE -> 2 * density; else -> CORNER * density }
+                val radius = when (element.buttonShape) {
+                    InputButtonShape.CIRCLE, InputButtonShape.PILL -> min(width, height) / 2f
+                    InputButtonShape.RECTANGLE -> 2 * density
+                    else -> CORNER * density
+                }
                 val label = if (!element.showLabel) "" else if (active) context.getString(R.string.touch_hold_left_on)
                     else element.name.takeUnless { it == element.control.label } ?: context.getString(R.string.touch_hold_left)
                 TouchHoldLeftStyle.draw(canvas, rect, radius, active, density, label, touchHoldFill, touchHoldStroke, labelPaint)
@@ -607,11 +663,11 @@ class InputSurfaceView(
             set(pointers.isNotEmpty(), cancelled, touch = pointer >= 0)
         }
 
-        fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release(); slideCancel() }
+        fun cancel() { pointers.clear(); set(false, cancelled = true); source?.release(); slideCancel(); holdDragCancel() }
 
         fun cancelTouches() {
             pointers.removeAll { it >= 0 }
-            if (pointers.isEmpty()) cancel() else slideCancel()
+            if (pointers.isEmpty()) cancel() else { slideCancel(); holdDragCancel() }
         }
 
         private fun set(pressed: Boolean, cancelled: Boolean = false, touch: Boolean = true) {

@@ -386,8 +386,6 @@ class DrawerActions(
     val onDirectCursor: (Boolean) -> Unit = {},
     val touchHoldLeft: Boolean = false,
     val onTouchHoldLeft: (Boolean) -> Unit = {},
-    val touchHoldLeftButton: Boolean = true,
-    val onTouchHoldLeftButton: (Boolean) -> Unit = {},
     val onTouch: (String) -> Unit,
     val onInputSettings: () -> Unit = {},
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
@@ -923,9 +921,6 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         ToggleRow(host, "touch-hold-left", stringResource(R.string.touch_hold_left),
             stringResource(R.string.touch_hold_left_hint), a.touchHoldLeft,
             chipModifier = track("touch-hold-left"), onChange = a.onTouchHoldLeft)
-        ToggleRow(host, "touch-hold-left-button", stringResource(R.string.touch_hold_left_button),
-            stringResource(R.string.touch_hold_left_button_hint), a.touchHoldLeftButton,
-            chipModifier = track("touch-hold-left-button"), onChange = a.onTouchHoldLeftButton)
         ToggleRow(host, "evdev-mouse", stringResource(R.string.drawer_evdev_mouse), null, a.evdevMouse,
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))

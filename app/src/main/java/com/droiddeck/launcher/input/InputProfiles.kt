@@ -120,7 +120,40 @@ object InputProfiles {
             is InputAction.Directions -> { put("type", "directions"); put("codes", JSONArray(listOf(action.up, action.right, action.down, action.left))); action.diagonals?.let { put("diagonals", JSONArray(it)) } }
             is InputAction.Pointer -> { put("type", "pointer"); put("speed", action.speed.toDouble()) }
             is InputAction.Scroll -> { put("type", "scroll"); put("speed", action.speed.toDouble()); put("horizontal", action.horizontal) }
-            InputAction.TouchHoldLeft -> put("type", "touch-hold-left")
+            is InputAction.TouchHoldLeft -> {
+                put("type", "touch-hold-left")
+                put("trigger", action.trigger.key)
+                put("dragMode", action.dragMode.key)
+                put("sensitivity", action.sensitivity.toDouble())
+                put("moveBeforePress", action.moveBeforePress)
+                put("dragDeadzoneDp", action.dragDeadzoneDp)
+                put("highlightActive", action.highlightActive)
+            }
+            is InputAction.SlideStick -> {
+                put("type", "slide-stick")
+                put("target", action.target.key)
+                put("holdAction", JSONObject().apply {
+                    when (val ha = action.holdAction) {
+                        SlideStickHoldAction.None -> put("type", "none")
+                        is SlideStickHoldAction.Native -> {
+                            put("type", "native")
+                            ha.target?.let { put("target", it.id) }
+                        }
+                        is SlideStickHoldAction.Keys -> {
+                            put("type", "keys")
+                            put("codes", JSONArray(ha.codes))
+                        }
+                        is SlideStickHoldAction.MouseButton -> {
+                            put("type", "button")
+                            put("code", ha.code)
+                        }
+                    }
+                })
+                put("releaseHoldMs", action.releaseHoldMs)
+                put("deadZonePercent", action.deadZonePercent)
+                put("radiusScale", action.radiusScale.toDouble())
+                put("showIndicator", action.showIndicator)
+            }
         }
     }
 
@@ -134,7 +167,44 @@ object InputProfiles {
             "directions" -> json.getJSONArray("codes").let { InputAction.Directions(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3), json.optJSONArray("diagonals")?.let { d -> (0 until d.length()).map { d.getInt(it) } }) }
             "pointer" -> InputAction.Pointer(json.getDouble("speed").toFloat())
             "scroll" -> InputAction.Scroll(json.getDouble("speed").toFloat(), json.optBoolean("horizontal", false))
-            "touch-hold-left" -> InputAction.TouchHoldLeft
+            "touch-hold-left" -> InputAction.TouchHoldLeft(
+                trigger = TouchHoldTrigger.fromKey(json.optString("trigger", "")),
+                dragMode = TouchHoldDragMode.fromKey(json.optString("dragMode", "")),
+                sensitivity = json.optDouble("sensitivity", 1.0).toFloat(),
+                moveBeforePress = json.optBoolean("moveBeforePress", true),
+                dragDeadzoneDp = json.optInt("dragDeadzoneDp", 0),
+                highlightActive = json.optBoolean("highlightActive", true),
+            )
+            "slide-stick" -> {
+                val target = SlideStickTarget.fromKey(json.optString("target", ""))
+                if (target == SlideStickTarget.NONE) return null
+                val holdAction = if (!json.has("holdAction") || json.isNull("holdAction")) {
+                    SlideStickHoldAction.Native()
+                } else {
+                    val holdJson = json.getJSONObject("holdAction")
+                    when (holdJson.getString("type")) {
+                        "none" -> SlideStickHoldAction.None
+                        "native" -> SlideStickHoldAction.Native(
+                            if (holdJson.has("target") && !holdJson.isNull("target")) InputControl.fromId(holdJson.getString("target")) ?: return null else null,
+                        )
+                        "keys" -> {
+                            val codes = holdJson.getJSONArray("codes").let { a -> (0 until a.length()).map { a.getInt(it) } }
+                            if (codes.isEmpty()) return null
+                            SlideStickHoldAction.Keys(codes)
+                        }
+                        "button" -> SlideStickHoldAction.MouseButton(holdJson.getInt("code"))
+                        else -> return null
+                    }
+                }
+                InputAction.SlideStick(
+                    target = target,
+                    holdAction = holdAction,
+                    releaseHoldMs = json.optInt("releaseHoldMs", SLIDE_STICK_RELEASE_HOLD_MS.toInt()),
+                    deadZonePercent = json.optInt("deadZonePercent", 11),
+                    radiusScale = json.optDouble("radiusScale", 1.0).toFloat(),
+                    showIndicator = json.optBoolean("showIndicator", true),
+                )
+            }
             else -> null
         }
     }.getOrNull()

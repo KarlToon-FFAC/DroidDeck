@@ -1,0 +1,354 @@
+package com.droiddeck.launcher.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.input.InputAction
+import com.droiddeck.launcher.input.InputControl
+import com.droiddeck.launcher.input.InputElementKind
+import com.droiddeck.launcher.input.InputSurfaceElement
+import com.droiddeck.launcher.input.SLIDE_STICK_RELEASE_HOLD_MS
+import com.droiddeck.launcher.input.SlideStickHoldAction
+import com.droiddeck.launcher.input.SlideStickTarget
+import com.droiddeck.launcher.input.TouchHoldDragMode
+import com.droiddeck.launcher.input.TouchHoldTrigger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], qualifiers = "w1000dp-h900dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SpecialActionEditorTest {
+    @get:Rule val compose = createRobolectricComposeRule()
+    private val context get() = RuntimeEnvironment.getApplication()
+
+    private val buttonElement = InputSurfaceElement(
+        control = InputControl.A,
+        x = .1f,
+        y = .1f,
+        width = .2f,
+        height = .2f,
+        id = "custom:btn-a",
+        kind = InputElementKind.BUTTON,
+        name = "A",
+    )
+
+    private val stickElement = InputSurfaceElement(
+        control = InputControl.LS,
+        x = .1f,
+        y = .1f,
+        width = .3f,
+        height = .3f,
+        id = "custom:ls",
+        kind = InputElementKind.STICK,
+        name = "Left stick",
+    )
+
+    @Test fun narrowPanelShowsAllFourRouteChipsWithoutDropdownForButton() {
+        val draft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.A, draft, buttonElement, width = 340.dp)
+        compose.onNodeWithTag("tab-menu").assertDoesNotExist()
+        val pad = context.getString(R.string.flow_route_pad)
+        val keys = context.getString(R.string.flow_route_keys)
+        val special = context.getString(R.string.flow_route_special)
+        val none = context.getString(R.string.flow_route_none)
+        for (label in listOf(pad, keys, special, none)) {
+            routeTab(label).assertExists().performScrollTo().assertIsDisplayed()
+        }
+        routeTab(pad).assertIsSelected()
+    }
+
+    @Test fun twoDimensionalStickHidesSpecialRouteChip() {
+        val draft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.LS, draft, stickElement)
+        compose.onNodeWithText(context.getString(R.string.flow_route_special), substring = false).assertDoesNotExist()
+        routeTab(context.getString(R.string.flow_route_pad)).assertExists()
+        routeTab(context.getString(R.string.flow_route_keys)).assertExists()
+        routeTab(context.getString(R.string.flow_route_none)).assertExists()
+    }
+
+    @Test fun specialTabDefaultsToTouchHoldLeftSwitchesTypeAndPreservesDraftsAcrossTabs() {
+        val draft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        routeTab(context.getString(R.string.flow_route_special)).performClick()
+        compose.runOnIdle { assertEquals(InputAction.TouchHoldLeft(), draft.action) }
+
+        pickChoice("touch-hold-trigger", context.getString(R.string.input_touch_hold_trigger_toggle_lock))
+        compose.runOnIdle {
+            assertEquals(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK), draft.action)
+        }
+
+        pickChoice("special-type", context.getString(R.string.input_special_slide_stick))
+        compose.runOnIdle { assertEquals(InputAction.SlideStick(), draft.action) }
+
+        pickChoice("slide-stick-target", context.getString(R.string.input_slide_stick_right))
+        compose.runOnIdle {
+            assertEquals(InputAction.SlideStick(target = SlideStickTarget.RIGHT), draft.action)
+        }
+
+        routeTab(context.getString(R.string.flow_route_keys)).performClick()
+        compose.runOnIdle { assertEquals(InputAction.Keys(listOf(28)), draft.action) }
+
+        routeTab(context.getString(R.string.flow_route_special)).performClick()
+        compose.runOnIdle {
+            assertEquals(InputAction.SlideStick(target = SlideStickTarget.RIGHT), draft.action)
+        }
+
+        pickChoice("special-type", context.getString(R.string.input_special_touch_hold_left))
+        compose.runOnIdle {
+            assertEquals(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK), draft.action)
+        }
+    }
+
+    @Test fun touchHoldLevelTwoControlsUpdateTriggerAndDragMode() {
+        val draft = InputActionDraft(InputAction.TouchHoldLeft())
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        pickChoice("touch-hold-trigger", context.getString(R.string.input_touch_hold_trigger_hold_drag))
+        compose.runOnIdle {
+            assertEquals(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.HOLD_DRAG), draft.action)
+        }
+
+        pickChoice("touch-hold-trigger", context.getString(R.string.input_touch_hold_trigger_toggle_lock))
+        compose.runOnIdle {
+            assertEquals(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK), draft.action)
+        }
+
+        pickChoice("touch-hold-drag-mode", context.getString(R.string.input_touch_hold_drag_relative))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK, dragMode = TouchHoldDragMode.RELATIVE),
+                draft.action,
+            )
+        }
+
+        pickChoice("touch-hold-drag-mode", context.getString(R.string.input_touch_hold_drag_direct))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK, dragMode = TouchHoldDragMode.DIRECT),
+                draft.action,
+            )
+        }
+
+        pickChoice("touch-hold-drag-mode", context.getString(R.string.input_touch_hold_drag_auto))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK, dragMode = TouchHoldDragMode.AUTO),
+                draft.action,
+            )
+        }
+    }
+
+    @Test fun slideStickLevelTwoControlsUpdateTargetAndHoldActionKind() {
+        val draft = InputActionDraft(InputAction.SlideStick())
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        pickChoice("slide-stick-target", context.getString(R.string.input_slide_stick_right))
+        compose.runOnIdle {
+            assertEquals(InputAction.SlideStick(target = SlideStickTarget.RIGHT), draft.action)
+        }
+
+        pickChoice("slide-stick-hold-kind", context.getString(R.string.input_slide_stick_hold_keys))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.SlideStick(target = SlideStickTarget.RIGHT, holdAction = SlideStickHoldAction.Keys(listOf(28))),
+                draft.action,
+            )
+        }
+
+        pickChoice("slide-stick-hold-kind", context.getString(R.string.input_slide_stick_hold_mouse))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.SlideStick(target = SlideStickTarget.RIGHT, holdAction = SlideStickHoldAction.MouseButton(272)),
+                draft.action,
+            )
+        }
+
+        pickChoice("slide-stick-hold-kind", context.getString(R.string.input_slide_stick_hold_none))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.SlideStick(target = SlideStickTarget.RIGHT, holdAction = SlideStickHoldAction.None),
+                draft.action,
+            )
+        }
+
+        pickChoice("slide-stick-hold-kind", context.getString(R.string.input_slide_stick_hold_native))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.SlideStick(target = SlideStickTarget.RIGHT, holdAction = SlideStickHoldAction.Native()),
+                draft.action,
+            )
+        }
+    }
+
+    @Test fun touchHoldDetailPaneEditsResetsAndReturnsToLevelTwo() {
+        val initial = InputAction.TouchHoldLeft(
+            trigger = TouchHoldTrigger.HOLD_DRAG,
+            dragMode = TouchHoldDragMode.DIRECT,
+        )
+        val draft = InputActionDraft(initial)
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        compose.onNodeWithTag("special-detail-open").performScrollTo().performClick()
+        compose.onNodeWithTag("special-detail-back").performScrollTo().assertIsDisplayed()
+
+        compose.onNodeWithTag("touch-hold-sensitivity").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(150f) }
+        compose.onNodeWithTag("setting-touch-hold-move-before-press").performScrollTo().performClick()
+        compose.onNodeWithTag("touch-hold-deadzone").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
+        compose.onNodeWithTag("setting-touch-hold-highlight").performScrollTo().performClick()
+
+        compose.runOnIdle {
+            val updated = draft.action as InputAction.TouchHoldLeft
+            assertEquals(TouchHoldTrigger.HOLD_DRAG, updated.trigger)
+            assertEquals(TouchHoldDragMode.DIRECT, updated.dragMode)
+            assertEquals(1.5f, updated.sensitivity, 0.0001f)
+            assertFalse(updated.moveBeforePress)
+            assertEquals(6, updated.dragDeadzoneDp)
+            assertFalse(updated.highlightActive)
+        }
+
+        compose.onNodeWithTag("special-detail-reset").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(initial, draft.action) }
+
+        compose.onNodeWithTag("special-detail-back").performScrollTo().performClick()
+        compose.onNodeWithTag("special-detail-back").assertDoesNotExist()
+        compose.onNodeWithTag("special-detail-open").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun slideStickDetailPaneEditsResetsAndReturnsToLevelTwo() {
+        val initial = InputAction.SlideStick(
+            target = SlideStickTarget.RIGHT,
+            holdAction = SlideStickHoldAction.MouseButton(272),
+        )
+        val draft = InputActionDraft(initial)
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        compose.onNodeWithTag("special-detail-open").performScrollTo().performClick()
+        compose.onNodeWithTag("special-detail-back").performScrollTo().assertIsDisplayed()
+
+        compose.onNodeWithTag("slide-stick-release-delay").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(120f) }
+        compose.onNodeWithTag("slide-stick-deadzone").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(20f) }
+        compose.onNodeWithTag("slide-stick-radius").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(140f) }
+        compose.onNodeWithTag("setting-slide-stick-indicator").performScrollTo().performClick()
+
+        compose.runOnIdle {
+            val updated = draft.action as InputAction.SlideStick
+            assertEquals(SlideStickTarget.RIGHT, updated.target)
+            assertEquals(SlideStickHoldAction.MouseButton(272), updated.holdAction)
+            assertEquals(120, updated.releaseHoldMs)
+            assertEquals(20, updated.deadZonePercent)
+            assertEquals(1.4f, updated.radiusScale, 0.0001f)
+            assertFalse(updated.showIndicator)
+        }
+
+        compose.onNodeWithTag("special-detail-reset").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                initial.copy(
+                    releaseHoldMs = SLIDE_STICK_RELEASE_HOLD_MS.toInt(),
+                    deadZonePercent = 11,
+                    radiusScale = 1.0f,
+                    showIndicator = true,
+                ),
+                draft.action,
+            )
+        }
+
+        compose.onNodeWithTag("special-detail-back").performScrollTo().performClick()
+        compose.onNodeWithTag("special-detail-back").assertDoesNotExist()
+        compose.onNodeWithTag("special-detail-open").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun elementPropertiesHideToggleAndTurboForSpecialAndNeverShowLegacySlideStick() {
+        val element = mutableStateOf(buttonElement)
+        val action = mutableStateOf<InputAction?>(InputAction.Native())
+        compose.setContent {
+            DroidDeckTheme {
+                Surface {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        InputElementProperties(element.value, action.value) { element.value = it }
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithTag("setting-element-toggle").assertExists()
+        compose.onNodeWithTag("setting-element-turbo").assertExists()
+        assertNoLegacySlideStick()
+
+        compose.runOnIdle { action.value = InputAction.TouchHoldLeft() }
+        compose.onNodeWithTag("setting-element-toggle").assertDoesNotExist()
+        compose.onNodeWithTag("setting-element-turbo").assertDoesNotExist()
+        assertNoLegacySlideStick()
+
+        compose.runOnIdle { action.value = InputAction.SlideStick() }
+        compose.onNodeWithTag("setting-element-toggle").assertDoesNotExist()
+        compose.onNodeWithTag("setting-element-turbo").assertDoesNotExist()
+        assertNoLegacySlideStick()
+
+        compose.runOnIdle { action.value = InputAction.Keys(listOf(28)) }
+        compose.onNodeWithTag("setting-element-toggle").assertExists()
+        compose.onNodeWithTag("setting-element-turbo").assertExists()
+        assertNoLegacySlideStick()
+    }
+
+    private fun setActionFields(
+        control: InputControl,
+        draft: InputActionDraft,
+        element: InputSurfaceElement?,
+        width: Dp = 600.dp,
+    ) {
+        compose.setContent {
+            DroidDeckTheme {
+                Surface {
+                    CompositionLocalProvider(LocalCompactSettings provides true, LocalNarrowPane provides false) {
+                        val host = rememberMenuHost()
+                        Column(Modifier.width(width).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            InputActionFields(host, control, draft, element)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun routeTab(label: String): SemanticsNodeInteraction =
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText(label, substring = false))
+
+    private fun pickChoice(key: String, optionText: String) {
+        compose.onNodeWithTag("setting-$key").performScrollTo().performClick()
+        compose.onNodeWithText(optionText, substring = false).performClick()
+    }
+
+    private fun assertNoLegacySlideStick() {
+        compose.onNodeWithTag("setting-element-slide-stick").assertDoesNotExist()
+        compose.onNodeWithTag("element-slide-stick").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.input_slide_stick), substring = false).assertDoesNotExist()
+    }
+}

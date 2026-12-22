@@ -11,7 +11,7 @@ interface InputOutput {
     fun command(command: InputCommand)
     fun command(command: InputCommand, role: InputRole) = command(command)
     fun requestMotion()
-    fun touchHoldLeftToggle() {}
+    fun touchHoldLeftTrigger(action: InputAction.TouchHoldLeft, down: Boolean) {}
 }
 
 class InputRouter(private val output: InputOutput) {
@@ -228,15 +228,36 @@ class InputRouter(private val output: InputOutput) {
                         radialKeys = codes
                     }
                 }
+                is InputAction.SlideStick -> when (val ha = a.holdAction) {
+                    SlideStickHoldAction.None -> Unit
+                    is SlideStickHoldAction.Native -> return@synchronized ha.target ?: control
+                    is SlideStickHoldAction.Keys -> {
+                        val down = thresholdDown(x, y, contact)
+                        if (held != down) {
+                            held = down
+                            if (down) ha.codes.forEach { key(it, true) } else ha.codes.asReversed().forEach { key(it, false) }
+                        }
+                    }
+                    is SlideStickHoldAction.MouseButton -> {
+                        val down = thresholdDown(x, y, contact)
+                        if (held != down) {
+                            held = down
+                            button(ha.code, down)
+                        }
+                    }
+                }
                 else -> {
-                    val down = if (control.isTrackpad) contact else maxOf(abs(x), abs(y)) > if (held) 0.35f else 0.55f
+                    val down = thresholdDown(x, y, contact)
                     if (held != down) {
                         held = down
                         when (a) {
                             is InputAction.Keys -> if (down) a.codes.forEach { key(it, true) } else a.codes.asReversed().forEach { key(it, false) }
                             is InputAction.MouseButton -> button(a.code, down)
                             is InputAction.Command -> if (!down) output.command(a.command, role)
-                            InputAction.TouchHoldLeft -> if (down) output.touchHoldLeftToggle()
+                            is InputAction.TouchHoldLeft -> {
+                                if (a.trigger == TouchHoldTrigger.HOLD_DRAG) output.touchHoldLeftTrigger(a, down)
+                                else if (down) output.touchHoldLeftTrigger(a, true)
+                            }
                             else -> Unit
                         }
                     }
@@ -244,6 +265,9 @@ class InputRouter(private val output: InputOutput) {
             }
             null
         }
+
+        private fun thresholdDown(value: Float, second: Float, touching: Boolean): Boolean =
+            if (control.isTrackpad) touching else maxOf(abs(value), abs(second)) > if (held) 0.35f else 0.55f
 
         private fun requestMotion() {
             if (!moving && (abs(x) > 0.12f || abs(y) > 0.12f)) { moving = true; output.requestMotion() }
@@ -258,6 +282,12 @@ class InputRouter(private val output: InputOutput) {
             when (val a = action) {
                 is InputAction.Keys -> if (held) a.codes.asReversed().forEach { key(it, false) }
                 is InputAction.MouseButton -> if (held) button(a.code, false)
+                is InputAction.SlideStick -> if (held) when (val ha = a.holdAction) {
+                    is SlideStickHoldAction.Keys -> ha.codes.asReversed().forEach { key(it, false) }
+                    is SlideStickHoldAction.MouseButton -> button(ha.code, false)
+                    SlideStickHoldAction.None, is SlideStickHoldAction.Native -> Unit
+                }
+                is InputAction.TouchHoldLeft -> if (held && a.trigger == TouchHoldTrigger.HOLD_DRAG) output.touchHoldLeftTrigger(a, false)
                 is InputAction.Directions -> {
                     val codes = intArrayOf(a.up, a.right, a.down, a.left)
                     for (i in directions.indices) if (directions[i] && codes[i] != 0) key(codes[i], false)

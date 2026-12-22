@@ -24,7 +24,14 @@ internal fun actionLabel(action: InputAction): String {
         is InputAction.Directions -> listOf(action.up, action.right, action.down, action.left).joinToString(" / ") { pcKeyLabel(context, it) }
         is InputAction.Pointer -> stringResource(R.string.input_pointer)
         is InputAction.Scroll -> stringResource(if (action.horizontal) R.string.input_scroll_horizontal else R.string.input_scroll_vertical)
-        InputAction.TouchHoldLeft -> stringResource(R.string.touch_hold_left_action)
+        is InputAction.TouchHoldLeft -> stringResource(
+            when (action.trigger) {
+                TouchHoldTrigger.TOGGLE_TOUCH -> R.string.input_special_touch_hold_left
+                TouchHoldTrigger.HOLD_DRAG -> R.string.input_touch_hold_trigger_hold_drag
+                TouchHoldTrigger.TOGGLE_LOCK -> R.string.input_touch_hold_trigger_toggle_lock
+            },
+        )
+        is InputAction.SlideStick -> "${stringResource(R.string.input_special_slide_stick)} · ${stringResource(if (action.target == SlideStickTarget.LEFT) R.string.input_slide_stick_left else R.string.input_slide_stick_right)}"
     }
 }
 

@@ -397,7 +397,10 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                             else "${library.profile(profile).name} · ${roleLabel(role)}", onSave = { action ->
                             draft.checkpoint()
                             if (draft.clickProperties) draft.clicks = draft.clicks + (element.id to action) else draft.actions = draft.actions + (element.id to action)
-                            draft.update(properties.copy(name = properties.name.trim().ifBlank { element.name }), checkpointed = true)
+                            val saved = if (action.isSpecial && !draft.clickProperties) {
+                                properties.copy(slideStick = SlideStickTarget.NONE, toggle = false, turbo = false)
+                            } else properties
+                            draft.update(saved.copy(name = saved.name.trim().ifBlank { element.name }), checkpointed = true)
                             draft.properties = false
                         })
                 }
@@ -528,7 +531,17 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
     val actionDraft = remember(element.id, clicking) { InputActionDraft(current) }
     val control = if (clicking) InputControl.A else element.control
     LaunchedEffect(actionDraft.action) {
-        if (actionDraft.action.validAs(control, element.takeUnless { clicking }, clicking)) draft.assign(element.id, actionDraft.action, clicking)
+        val next = actionDraft.action
+        if (next.validAs(control, element.takeUnless { clicking }, clicking)) {
+            val changed = if (clicking) draft.clickAction(element) != next else draft.action(element) != next
+            draft.assign(element.id, next, clicking)
+            if (changed && !clicking && next.isSpecial) {
+                val latest = draft.elements.firstOrNull { it.id == element.id } ?: element
+                if (latest.slideStick != SlideStickTarget.NONE || latest.toggle || latest.turbo) {
+                    draft.update(latest.copy(slideStick = SlideStickTarget.NONE, toggle = false, turbo = false), checkpointed = true)
+                }
+            }
+        }
     }
     // Undo, or any other change to the saved action, shows here too.
     LaunchedEffect(current) { if (actionDraft.action != current) actionDraft.action = current }

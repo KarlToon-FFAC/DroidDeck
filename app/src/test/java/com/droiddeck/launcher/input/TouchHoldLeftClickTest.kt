@@ -110,30 +110,167 @@ class TouchHoldLeftClickTest {
         assertFalse(hold.tracking)
     }
 
+    @Test fun beforePressRunsStrictlyBeforePressOnDown() {
+        hold.setEnabled(true)
+        assertTrue(hold.onTouch(Action.DOWN, 0, intArrayOf(0), beforePress = { events += "beforePress" }))
+        assertEquals(listOf("beforePress", "down"), events)
+        assertTrue(hold.holding)
+    }
+
+    @Test fun toggleLockPressesImmediatelyKeepsLockAcrossTouchCyclesAndReleasesOnDisableOrAbort() {
+        val lockEvents = mutableListOf<String>()
+        val locked = TouchHoldLeftClick(
+            press = { lockEvents += "down" },
+            release = { lockEvents += "up" },
+            lockPress = { lockEvents += "lockDown" },
+            lockRelease = { lockEvents += "lockUp" },
+        )
+        assertTrue(locked.setLockActive(true))
+        assertTrue(locked.lockActive)
+        assertFalse(locked.enabled)
+        assertEquals(listOf("lockDown"), lockEvents)
+        assertFalse(locked.setLockActive(true))
+
+        assertTrue(locked.onTouch(Action.DOWN, 1, intArrayOf(1)))
+        assertTrue(locked.onTouch(Action.MOVE, 1, intArrayOf(1)))
+        assertTrue(locked.onTouch(Action.POINTER_DOWN, 2, intArrayOf(1, 2)))
+        assertTrue(locked.onTouch(Action.POINTER_UP, 1, intArrayOf(1, 2)))
+        assertTrue(locked.onTouch(Action.UP, 2, intArrayOf(2)))
+        assertTrue(locked.onTouch(Action.DOWN, 3, intArrayOf(3)))
+        assertTrue(locked.onTouch(Action.MOVE, 3, intArrayOf(3)))
+        assertTrue(locked.onTouch(Action.UP, 3, intArrayOf(3)))
+        assertEquals(listOf("lockDown"), lockEvents)
+        assertTrue(locked.lockActive)
+        assertFalse(locked.holding)
+
+        assertTrue(locked.setLockActive(false))
+        assertFalse(locked.lockActive)
+        assertEquals(listOf("lockDown", "lockUp"), lockEvents)
+
+        lockEvents.clear()
+        assertTrue(locked.setLockActive(true))
+        assertTrue(locked.onTouch(Action.DOWN, 0, intArrayOf(0)))
+        locked.abort()
+        assertFalse(locked.lockActive)
+        assertFalse(locked.tracking)
+        assertEquals(listOf("lockDown", "lockUp"), lockEvents)
+    }
+
+    @Test fun switchingBetweenTouchAndLockModesReleasesThePreviousModeFirst() {
+        val modeEvents = mutableListOf<String>()
+        val machine = TouchHoldLeftClick(
+            press = { modeEvents += "down" },
+            release = { modeEvents += "up" },
+            lockPress = { modeEvents += "lockDown" },
+            lockRelease = { modeEvents += "lockUp" },
+        )
+        assertTrue(machine.setLockActive(true))
+        assertTrue(machine.setEnabled(true))
+        assertFalse(machine.lockActive)
+        assertTrue(machine.enabled)
+        assertEquals(listOf("lockDown", "lockUp"), modeEvents)
+
+        modeEvents.clear()
+        assertTrue(machine.onTouch(Action.DOWN, 0, intArrayOf(0)))
+        assertTrue(machine.holding)
+        assertTrue(machine.setLockActive(true))
+        assertFalse(machine.enabled)
+        assertFalse(machine.holding)
+        assertTrue(machine.lockActive)
+        assertEquals(listOf("down", "up", "lockDown"), modeEvents)
+    }
+
+    @Test fun resolveTouchHoldMoveModeFollowsLockPreferenceAndTouchpadRules() {
+        assertEquals(PointerMoveMode.RELATIVE_ABSOLUTE,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.AUTO, pointerLocked = false, programLocksPointer = false, touchUsesPad = true))
+        assertEquals(PointerMoveMode.DIRECT_ABSOLUTE,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.AUTO, pointerLocked = false, programLocksPointer = false, touchUsesPad = false))
+        assertEquals(PointerMoveMode.LOCKED_DELTA,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.AUTO, pointerLocked = true, programLocksPointer = false, touchUsesPad = false))
+        assertEquals(PointerMoveMode.LOCKED_DELTA,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.AUTO, pointerLocked = false, programLocksPointer = true, touchUsesPad = false))
+        assertEquals(PointerMoveMode.RELATIVE_ABSOLUTE,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.RELATIVE, pointerLocked = false, programLocksPointer = false, touchUsesPad = false))
+        assertEquals(PointerMoveMode.DIRECT_ABSOLUTE,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = false, programLocksPointer = false, touchUsesPad = true))
+        assertEquals(PointerMoveMode.LOCKED_DELTA,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = true, programLocksPointer = false, touchUsesPad = false))
+        assertEquals(PointerMoveMode.LOCKED_DELTA,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.RELATIVE, pointerLocked = true, programLocksPointer = false, touchUsesPad = false))
+        assertEquals(PointerMoveMode.LOCKED_DELTA,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = false, programLocksPointer = true, touchUsesPad = false))
+        assertEquals(PointerMoveMode.LOCKED_DELTA,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.RELATIVE, pointerLocked = false, programLocksPointer = true, touchUsesPad = false))
+    }
+
+    @Test fun shouldMoveCursorRespectsDeadzoneAndAlreadyMoving() {
+        assertTrue(shouldMoveCursor(0f, 0f, 0f, alreadyMoving = false))
+        assertFalse(shouldMoveCursor(3f, 3.9f, 5f, alreadyMoving = false))
+        assertTrue(shouldMoveCursor(3f, 4f, 5f, alreadyMoving = false))
+        assertTrue(shouldMoveCursor(6f, 0f, 5f, alreadyMoving = false))
+        assertTrue(shouldMoveCursor(0f, 0f, 5f, alreadyMoving = true))
+    }
+
     @Test fun touchHoldActionRoundTripsAndOldActionsStillDecode() {
-        val json = InputProfiles.encode(InputAction.TouchHoldLeft)
-        assertEquals("touch-hold-left", json.getString("type"))
-        assertEquals(InputAction.TouchHoldLeft, InputProfiles.decode(json))
+        val defaultAction = InputAction.TouchHoldLeft()
+        val defaultJson = InputProfiles.encode(defaultAction)
+        assertEquals("touch-hold-left", defaultJson.getString("type"))
+        assertEquals(defaultAction, InputProfiles.decode(defaultJson))
+
+        val custom = InputAction.TouchHoldLeft(
+            trigger = TouchHoldTrigger.HOLD_DRAG,
+            dragMode = TouchHoldDragMode.DIRECT,
+            sensitivity = 1.75f,
+            moveBeforePress = false,
+            dragDeadzoneDp = 8,
+            highlightActive = false,
+        )
+        val customJson = InputProfiles.encode(custom)
+        assertEquals("touch-hold-left", customJson.getString("type"))
+        assertEquals(custom, InputProfiles.decode(customJson))
+
+        assertEquals(defaultAction, InputProfiles.decode(JSONObject().put("type", "touch-hold-left")))
         assertEquals(InputAction.MouseButton(272), InputProfiles.decode(JSONObject().put("type", "button").put("code", 272)))
         assertEquals(InputAction.Command(InputCommand.MENU), InputProfiles.decode(JSONObject().put("type", "command").put("command", "MENU")))
         assertNull(InputProfiles.decode(JSONObject().put("type", "touch-hold-future")))
-        assertTrue(InputAction.TouchHoldLeft.validFor(InputControl.A))
+    }
+
+    @Test fun touchHoldValidationChecksBoundsControlsAndClickEligibility() {
+        val defaults = InputAction.TouchHoldLeft()
+        assertTrue(defaults.validFor(InputControl.A))
+        assertTrue(defaults.copy(sensitivity = 0.3f, dragDeadzoneDp = 0).validFor(InputControl.A))
+        assertTrue(defaults.copy(sensitivity = 3.0f, dragDeadzoneDp = 16).validFor(InputControl.A))
+        assertFalse(defaults.copy(sensitivity = 0.29f).validFor(InputControl.A))
+        assertFalse(defaults.copy(sensitivity = 3.01f).validFor(InputControl.A))
+        assertFalse(defaults.copy(sensitivity = Float.NaN).validFor(InputControl.A))
+        assertFalse(defaults.copy(sensitivity = Float.POSITIVE_INFINITY).validFor(InputControl.A))
+        assertFalse(defaults.copy(dragDeadzoneDp = -1).validFor(InputControl.A))
+        assertFalse(defaults.copy(dragDeadzoneDp = 17).validFor(InputControl.A))
+        assertFalse(defaults.validFor(InputControl.LS))
+        assertFalse(defaults.validFor(InputControl.RS))
+        assertFalse(defaults.validFor(InputControl.LEFT_PAD))
+
+        assertTrue(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_TOUCH).validForClick())
+        assertTrue(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK).validForClick())
+        assertFalse(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.HOLD_DRAG).validForClick())
+        assertFalse(InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_TOUCH, dragDeadzoneDp = 17).validForClick())
     }
 
     @Test fun layoutButtonBoundToTheToggleIsNotAnOnScreenLeftMouseButton() {
         val button = InputSurfaceElement(InputControl.A, .8f, .6f, .1f, .1f, id = "custom:hold")
         val game = InputProfile.defaults(InputProfile.GAME)
-        val bound = game.copy(elements = mapOf(InputRole.PRIMARY to mapOf(button.id to InputAction.TouchHoldLeft)))
+        val defaultHold = InputAction.TouchHoldLeft()
+        val bound = game.copy(elements = mapOf(InputRole.PRIMARY to mapOf(button.id to defaultHold)))
         assertFalse(bound.showsLeftMouseButton(InputRole.PRIMARY, listOf(button), game))
-        val click = game.copy(elements = mapOf(InputRole.PRIMARY to mapOf(button.id to InputAction.TouchHoldLeft)),
-            clicks = mapOf(InputRole.PRIMARY to mapOf(button.id to InputAction.TouchHoldLeft)))
+        val click = game.copy(elements = mapOf(InputRole.PRIMARY to mapOf(button.id to defaultHold)),
+            clicks = mapOf(InputRole.PRIMARY to mapOf(button.id to defaultHold)))
         assertFalse(click.showsLeftMouseButton(InputRole.PRIMARY, listOf(button), game))
         val left = game.copy(elements = mapOf(InputRole.PRIMARY to mapOf(button.id to InputAction.MouseButton(272))))
         assertTrue(left.showsLeftMouseButton(InputRole.PRIMARY, listOf(button), game))
     }
 
-    @Test fun pressingALayoutButtonBoundToTheToggleAsksTheSessionToToggle() {
-        var toggles = 0
+    @Test fun routerDispatchesHoldDragOnPressReleaseAndCancelAndTogglesOnlyOnPress() {
+        val triggers = mutableListOf<Pair<InputAction.TouchHoldLeft, Boolean>>()
         val router = InputRouter(object : InputOutput {
             override fun key(code: Int, down: Boolean) {}
             override fun button(code: Int, down: Boolean) { events += "button $code $down" }
@@ -141,16 +278,40 @@ class TouchHoldLeftClickTest {
             override fun scroll(steps: Int) {}
             override fun command(command: InputCommand) {}
             override fun requestMotion() {}
-            override fun touchHoldLeftToggle() { toggles++ }
+            override fun touchHoldLeftTrigger(action: InputAction.TouchHoldLeft, down: Boolean) {
+                triggers += action to down
+            }
         })
         val button = InputSurfaceElement(InputControl.A, .8f, .6f, .1f, .1f, id = "custom:hold")
-        router.setProfile(InputProfile("t", elements = mapOf(InputRole.PRIMARY to mapOf(button.id to InputAction.TouchHoldLeft))))
+        val toggleTouch = InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_TOUCH)
+        val toggleLock = InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.TOGGLE_LOCK)
+        val holdDrag = InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.HOLD_DRAG, dragDeadzoneDp = 4)
+
+        router.setProfile(InputProfile("t", elements = mapOf(InputRole.PRIMARY to mapOf(button.id to toggleTouch))))
         val channel = router.channel(InputRole.PRIMARY, button.control, element = button)
-        assertEquals(InputAction.TouchHoldLeft, channel.action)
+        assertEquals(toggleTouch, channel.action)
         channel.update(1f)
-        assertEquals(1, toggles)
         channel.update(0f)
-        assertEquals(1, toggles)
+        assertEquals(listOf(toggleTouch to true), triggers)
+
+        triggers.clear()
+        router.setProfile(InputProfile("t2", elements = mapOf(InputRole.PRIMARY to mapOf(button.id to toggleLock))))
+        assertEquals(toggleLock, channel.action)
+        channel.update(1f)
+        channel.update(0f)
+        assertEquals(listOf(toggleLock to true), triggers)
+
+        triggers.clear()
+        router.setProfile(InputProfile("t3", elements = mapOf(InputRole.PRIMARY to mapOf(button.id to holdDrag))))
+        assertEquals(holdDrag, channel.action)
+        channel.update(1f)
+        channel.update(0f)
+        assertEquals(listOf(holdDrag to true, holdDrag to false), triggers)
+
+        triggers.clear()
+        channel.update(1f)
+        router.releaseAll()
+        assertEquals(listOf(holdDrag to true, holdDrag to false), triggers)
         assertTrue(events.isEmpty())
     }
 }

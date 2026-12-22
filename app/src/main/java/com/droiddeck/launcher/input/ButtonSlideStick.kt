@@ -66,6 +66,8 @@ class ButtonSlideStick(
         private set
     var y = 0f
         private set
+    private var activeDeadZone = SLIDE_STICK_DEAD_ZONE
+    private var activeHoldMs = holdMs
     private var pending: Any? = null
 
     val holdingAfterRelease get() = pending != null
@@ -73,7 +75,14 @@ class ButtonSlideStick(
     val visualX get() = if (active) x else 0f
     val visualY get() = if (active) y else 0f
 
-    fun down(pointer: Int, px: Float, py: Float, radius: Float) {
+    fun down(
+        pointer: Int,
+        px: Float,
+        py: Float,
+        radius: Float,
+        deadZone: Float = SLIDE_STICK_DEAD_ZONE,
+        holdMs: Long = this.holdMs,
+    ) {
         // A new press takes over: drop the pending centring and start from the centre.
         dropPending(centre = true)
         if (active) {
@@ -85,6 +94,8 @@ class ButtonSlideStick(
         this.pointer = pointer
         originX = px; originY = py
         this.radius = radius
+        activeDeadZone = deadZone
+        activeHoldMs = holdMs
         x = 0f; y = 0f
         pressButton()
         stick(0f, 0f)
@@ -92,7 +103,7 @@ class ButtonSlideStick(
 
     fun move(pointer: Int, px: Float, py: Float) {
         if (!active || pointer != this.pointer) return
-        val (nx, ny) = slideStickVector(px - originX, py - originY, radius)
+        val (nx, ny) = slideStickVector(px - originX, py - originY, radius, activeDeadZone)
         if (nx == x && ny == y) return
         x = nx; y = ny
         stick(nx, ny)
@@ -107,7 +118,12 @@ class ButtonSlideStick(
             stick(0f, 0f)
             return
         }
-        pending = scheduler.postDelayed(holdMs) {
+        if (activeHoldMs <= 0L) {
+            x = 0f; y = 0f
+            stick(0f, 0f)
+            return
+        }
+        pending = scheduler.postDelayed(activeHoldMs) {
             pending = null
             x = 0f; y = 0f
             stick(0f, 0f)
