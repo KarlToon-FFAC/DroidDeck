@@ -61,6 +61,14 @@ def seed_from_apk(base_apk: Path) -> None:
         if missing:
             raise RuntimeError("Base APK is missing required entries:\n  " + "\n  ".join(missing))
 
+        # Gradle's stageRuntimeAssets copies tools/linuxfs/innoextract directly into runtimeAssets.
+        inno_root = ROOT / "tools/linuxfs/innoextract"
+        skip_entries = {
+            "assets/" + p.relative_to(inno_root).as_posix()
+            for p in inno_root.rglob("*")
+            if p.is_file()
+        }
+
         dir_counts: dict[str, int] = {}
         for prefix, out_dir in CLEAN_DIRS:
             if out_dir.exists():
@@ -68,7 +76,7 @@ def seed_from_apk(base_apk: Path) -> None:
             out_dir.mkdir(parents=True, exist_ok=True)
             count = 0
             for entry in sorted(names):
-                if not entry.startswith(prefix) or entry.endswith("/"):
+                if not entry.startswith(prefix) or entry.endswith("/") or entry in skip_entries:
                     continue
                 rel = entry[len(prefix):]
                 target = (out_dir / rel).resolve()
