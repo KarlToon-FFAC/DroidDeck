@@ -1,0 +1,279 @@
+name: Custom Release
+
+on:
+  push:
+    tags:
+      - '*-T*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (defaults to versionName in app/build.gradle)
+        required: false
+        default: ''
+        type: string
+      skip_lint:
+        description: Skip lintVitalAnalyzeRelease when already verified locally
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: custom-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign, patch, and publish custom release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out MaliBridge submodule
+        run: git submodule update --init external/MaliBridge
+
+      - name: Read version and toolchain metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version_name=$(sed -n 's/^ *versionName "\(.*\)"$/\1/p' app/build.gradle | head -1)
+          version_code=$(sed -n 's/^ *versionCode \([0-9]*\)$/\1/p' app/build.gradle | head -1)
+          ndk_version=$(sed -n 's/^CI_ANDROID_NDK_VERSION=\(.*\)$/\1/p' tools/ci/toolchains.env | tr -d '[:space:]')
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="$version_name"
+          fi
+          [ -n "$version_name" ] && [ -n "$version_code" ] && [ -n "$ndk_version" ]
+          if [ "$tag" != "$version_name" ]; then
+            echo "::error::tag '$tag' does not match versionName '$version_name' in app/build.gradle"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "ndk_version=$ndk_version" >> "$GITHUB_OUTPUT"
+          echo "Building release $tag (versionCode $version_code, NDK $ndk_version)"
+
+      - name: Install system tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android NDK and CMake
+        env:
+          NDK_VERSION: ${{ steps.meta.outputs.ndk_version }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "cmake;3.22.1" >/dev/null
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "NDK=$sdk/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Rust toolchain
+        id: rust
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+          rustup target add aarch64-linux-android
+          echo "rustc=$(rustc --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-custom-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-custom-
+
+      - name: Cache Rust stores build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/src/main/rust/stores/target
+          key: stores-custom-${{ steps.meta.outputs.ndk_version }}-${{ steps.rust.outputs.rustc }}-${{ hashFiles('app/src/main/rust/stores/Cargo.lock', 'app/src/main/rust/stores/src/**', 'app/src/main/rust/stores/Cargo.toml', 'app/src/main/rust/stores/build.rs', 'app/build.gradle') }}
+          restore-keys: |
+            stores-custom-${{ steps.meta.outputs.ndk_version }}-${{ steps.rust.outputs.rustc }}-
+
+      - name: Cache CMake build tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/.cxx
+            app/build/intermediates/cxx
+          key: cxx-custom-${{ steps.meta.outputs.ndk_version }}-${{ hashFiles('app/src/main/cpp/**', 'tools/vr/src/xr_*.h') }}
+          restore-keys: cxx-custom-${{ steps.meta.outputs.ndk_version }}-
+
+      - name: Install cargo-ndk
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            tmp=$(mktemp -d)
+            if curl -fsSL --retry 3 -o "$tmp/cargo-ndk.tgz" \
+              "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-gnu-v4.1.2.tgz"; then
+              tar -xzf "$tmp/cargo-ndk.tgz" -C "$tmp"
+              find "$tmp" -type f -name 'cargo-ndk*' -exec install -m755 {} "$CARGO_HOME/bin/" \;
+            else
+              cargo install cargo-ndk --locked
+            fi
+            rm -rf "$tmp"
+          fi
+          cargo ndk --version
+
+      - name: Download previous release APKs
+        id: bases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-bases /tmp/release-out
+          tags=$(gh release list -R "$GITHUB_REPOSITORY" -L 20 --json tagName,isDraft \
+            -q "[.[] | select(.isDraft | not) | select(.tagName != \"$TAG\") | .tagName] | .[:3][]")
+          if [ -z "$tags" ]; then
+            echo "::error::No previous non-draft releases found to seed runtime inputs and build patches"
+            exit 1
+          fi
+          newest=""
+          for t in $tags; do
+            echo "Downloading base APK from release $t"
+            gh release download "$t" -R "$GITHUB_REPOSITORY" -p "DroidDeck-${t}.apk" -D /tmp/release-bases --clobber
+            if [ -z "$newest" ]; then
+              newest="/tmp/release-bases/DroidDeck-${t}.apk"
+            fi
+          done
+          ls -lh /tmp/release-bases
+          echo "base_apk=$newest" >> "$GITHUB_OUTPUT"
+
+      - name: Seed prebuilt runtime assets and native libraries
+        env:
+          BASE_APK: ${{ steps.bases.outputs.base_apk }}
+        run: |
+          set -euo pipefail
+          rm -rf app/build/packs
+          python3 tools/release/seed_from_base_apk.py --base-apk "$BASE_APK"
+
+      - name: Assemble release APK
+        env:
+          NDK_VERSION: ${{ steps.meta.outputs.ndk_version }}
+          SKIP_LINT: ${{ inputs.skip_lint }}
+        run: |
+          set -euo pipefail
+          lint_flag=""
+          if [ "$SKIP_LINT" = "true" ]; then
+            lint_flag="-x lintVitalAnalyzeRelease"
+          fi
+          # Unset GITHUB_ACTIONS so app/build.gradle uses tools/packs/published-pins.env instead of local packs.
+          env -u GITHUB_ACTIONS \
+            DROIDDECK_BUILD_TREE_STATE=clean \
+            DROIDDECK_SOURCE_COMMIT="$GITHUB_SHA" \
+            DROIDDECK_BUILD_BRANCH="custom" \
+            ./gradlew :app:assembleRelease -x verifyRuntimeInputs $lint_flag --console=plain -PndkVersion="$NDK_VERSION"
+
+      - name: Verify APK integrity and parity
+        env:
+          BASE_APK: ${{ steps.bases.outputs.base_apk }}
+          NDK_VERSION: ${{ steps.meta.outputs.ndk_version }}
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          python3 tools/release/check_session_assets.py "$apk"
+          python3 tools/release/check_android_libraries.py "$apk" \
+            --readelf "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          git diff --exit-code -- app/src/main/rust/stores/Cargo.lock
+          python3 - "$BASE_APK" "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z1, zipfile.ZipFile(sys.argv[2]) as z2:
+              missing = sorted(set(z1.namelist()) - set(z2.namelist()))
+          if missing:
+              print("Missing entries compared to base APK:", missing, file=sys.stderr)
+              sys.exit(1)
+          print("Zip entry parity OK (0 missing entries vs base APK)")
+          PY
+
+      - name: Align, sign, and verify APK
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          out_apk="/tmp/release-out/DroidDeck-${TAG}.apk"
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -1)
+          "$build_tools/zipalign" -p -f 4 "$apk" "${out_apk}.aligned"
+          "$build_tools/apksigner" sign \
+            --ks keystore/testkey.p12 --ks-type PKCS12 --ks-pass pass:android \
+            --ks-key-alias testkey --key-pass pass:android \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$out_apk" "${out_apk}.aligned"
+          rm -f "${out_apk}.aligned" "${out_apk}.idsig"
+          "$build_tools/apksigner" verify --min-sdk-version 21 --verbose --print-certs "$out_apk" | tee /tmp/sig.txt
+          for scheme in \
+            "Verified using v1 scheme (JAR signing): true" \
+            "Verified using v2 scheme (APK Signature Scheme v2): true" \
+            "Verified using v3 scheme (APK Signature Scheme v3): true" \
+            "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"; do
+            grep -qF "$scheme" /tmp/sig.txt || { echo "::error::Missing expected signature line: $scheme"; exit 1; }
+          done
+          badging=$("$build_tools/aapt" dump badging "$out_apk" | head -n 3)
+          echo "$badging"
+          grep -qF "versionCode='${VERSION_CODE}'" <<<"$badging"
+          grep -qF "versionName='${TAG}'" <<<"$badging"
+
+      - name: Generate and verify incremental DDDP patches
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/generate_incremental_patches.py \
+            --new "/tmp/release-out/DroidDeck-${TAG}.apk" \
+            --new-version "$TAG" \
+            --base-dir /tmp/release-bases \
+            --out-dir /tmp/release-out \
+            --max-bases 3 --verify
+          ls -lh /tmp/release-out
+          cat "/tmp/release-out/SHA256SUMS-${TAG}.txt"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          notes_file="docs/releases/custom/${TAG}.md"
+          if [ ! -f "$notes_file" ]; then
+            notes_file="/tmp/release-notes.md"
+            printf 'DroidDeck 自定义版本：**%s**（versionCode %s）\n\n由 GitHub Actions 自动构建、签名并生成增量更新包。\n' "$TAG" "$VERSION_CODE" > "$notes_file"
+          fi
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "DroidDeck ${TAG}" --notes-file "$notes_file" --draft=false
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /tmp/release-out/*
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "DroidDeck ${TAG}" \
+              --notes-file "$notes_file" \
+              /tmp/release-out/*
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,tagName,isDraft,assets \
+            --jq '{url, tagName, isDraft, assets: [.assets[] | {name, size}]}'
