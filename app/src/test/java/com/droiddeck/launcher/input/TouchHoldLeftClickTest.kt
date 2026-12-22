@@ -193,12 +193,14 @@ class TouchHoldLeftClickTest {
             resolveTouchHoldMoveMode(TouchHoldDragMode.RELATIVE, pointerLocked = false, programLocksPointer = false, touchUsesPad = false))
         assertEquals(PointerMoveMode.DIRECT_ABSOLUTE,
             resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = false, programLocksPointer = false, touchUsesPad = true))
-        assertEquals(PointerMoveMode.LOCKED_DELTA,
+        assertEquals(PointerMoveMode.DIRECT_ABSOLUTE,
             resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = true, programLocksPointer = false, touchUsesPad = false))
         assertEquals(PointerMoveMode.LOCKED_DELTA,
             resolveTouchHoldMoveMode(TouchHoldDragMode.RELATIVE, pointerLocked = true, programLocksPointer = false, touchUsesPad = false))
-        assertEquals(PointerMoveMode.LOCKED_DELTA,
+        assertEquals(PointerMoveMode.DIRECT_ABSOLUTE,
             resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = false, programLocksPointer = true, touchUsesPad = false))
+        assertEquals(PointerMoveMode.DIRECT_ABSOLUTE,
+            resolveTouchHoldMoveMode(TouchHoldDragMode.DIRECT, pointerLocked = true, programLocksPointer = true, touchUsesPad = true))
         assertEquals(PointerMoveMode.LOCKED_DELTA,
             resolveTouchHoldMoveMode(TouchHoldDragMode.RELATIVE, pointerLocked = false, programLocksPointer = true, touchUsesPad = false))
     }
@@ -445,5 +447,109 @@ class TouchHoldLeftClickTest {
                 touchHoldPointer = true,
             ),
         )
+    }
+
+    @Test fun touchHoldNeedsRelativeMouseMatchesDragModeAndTouchpadSetting() {
+        for (mode in TouchHoldDragMode.entries) {
+            assertFalse(touchHoldNeedsRelativeMouse(active = false, dragMode = mode, touchUsesPad = false))
+            assertFalse(touchHoldNeedsRelativeMouse(active = false, dragMode = mode, touchUsesPad = true))
+        }
+        assertFalse(touchHoldNeedsRelativeMouse(active = true, dragMode = TouchHoldDragMode.DIRECT, touchUsesPad = false))
+        assertFalse(touchHoldNeedsRelativeMouse(active = true, dragMode = TouchHoldDragMode.DIRECT, touchUsesPad = true))
+        assertFalse(touchHoldNeedsRelativeMouse(active = true, dragMode = TouchHoldDragMode.AUTO, touchUsesPad = false))
+        assertTrue(touchHoldNeedsRelativeMouse(active = true, dragMode = TouchHoldDragMode.AUTO, touchUsesPad = true))
+        assertTrue(touchHoldNeedsRelativeMouse(active = true, dragMode = TouchHoldDragMode.RELATIVE, touchUsesPad = false))
+        assertTrue(touchHoldNeedsRelativeMouse(active = true, dragMode = TouchHoldDragMode.RELATIVE, touchUsesPad = true))
+    }
+
+    @Test fun syntheticTouchHoldSupportsToggleLockAcrossTapsAndDrags() {
+        val log = mutableListOf<String>()
+        val synth = SyntheticTouchHold(
+            sendDown = { x, y -> log += "DOWN($x,$y)" },
+            sendMove = { x, y -> log += "MOVE($x,$y)" },
+            sendUp = { x, y -> log += "UP($x,$y)" },
+        )
+
+        assertFalse(synth.down)
+        synth.moveIfDown(1f, 2f)
+        synth.release()
+        assertTrue(log.isEmpty())
+
+        synth.pressOrMove(100f, 200f)
+        assertTrue(synth.down)
+        assertEquals(100f, synth.lastX)
+        assertEquals(200f, synth.lastY)
+
+        synth.pressOrMove(300f, 400f)
+        synth.moveIfDown(350f, 450f)
+        assertTrue(synth.down)
+
+        synth.pressOrMove(500f, 600f)
+        assertTrue(synth.down)
+        assertEquals(500f, synth.lastX)
+        assertEquals(600f, synth.lastY)
+
+        synth.release()
+        assertFalse(synth.down)
+        synth.release()
+        synth.moveIfDown(700f, 800f)
+
+        assertEquals(
+            listOf(
+                "DOWN(100.0,200.0)",
+                "MOVE(300.0,400.0)",
+                "MOVE(350.0,450.0)",
+                "MOVE(500.0,600.0)",
+                "UP(500.0,600.0)",
+            ),
+            log,
+        )
+    }
+
+    @Test fun syntheticTouchHoldSupportsToggleTouchPressDragLiftCycles() {
+        val log = mutableListOf<String>()
+        val synth = SyntheticTouchHold(
+            sendDown = { x, y -> log += "DOWN($x,$y)" },
+            sendMove = { x, y -> log += "MOVE($x,$y)" },
+            sendUp = { x, y -> log += "UP($x,$y)" },
+        )
+
+        synth.pressOrMove(10f, 20f)
+        synth.moveIfDown(30f, 40f)
+        synth.release()
+        assertFalse(synth.down)
+
+        synth.pressOrMove(50f, 60f)
+        assertTrue(synth.down)
+
+        assertEquals(
+            listOf(
+                "DOWN(10.0,20.0)",
+                "MOVE(30.0,40.0)",
+                "UP(30.0,40.0)",
+                "DOWN(50.0,60.0)",
+            ),
+            log,
+        )
+    }
+
+    @Test fun syntheticTouchHoldMarkCancelledClearsDownWithoutSendingUp() {
+        val log = mutableListOf<String>()
+        val synth = SyntheticTouchHold(
+            sendDown = { x, y -> log += "DOWN($x,$y)" },
+            sendMove = { x, y -> log += "MOVE($x,$y)" },
+            sendUp = { x, y -> log += "UP($x,$y)" },
+        )
+
+        synth.pressOrMove(10f, 20f)
+        assertTrue(synth.down)
+
+        synth.markCancelled()
+        assertFalse(synth.down)
+        assertEquals(listOf("DOWN(10.0,20.0)"), log)
+
+        synth.pressOrMove(70f, 80f)
+        assertTrue(synth.down)
+        assertEquals(listOf("DOWN(10.0,20.0)", "DOWN(70.0,80.0)"), log)
     }
 }
