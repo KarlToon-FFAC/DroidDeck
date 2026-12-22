@@ -5129,9 +5129,7 @@
     <string name="npu_recheck">重新检查 NPU</string>
     <string name="touch_hold_left">触屏左键长按</string>
     <string name="touch_hold_left_on">触屏左键长按 ON</string>
-    <string name="touch_hold_left_hint">开启后，手指一碰到游戏画面就按下并保持鼠标左键，滑动瞄准时也一直按住，手指抬起时松开。</string>
-    <string name="touch_hold_left_button">显示触屏左键长按悬浮按钮</string>
-    <string name="touch_hold_left_button_hint">游戏画面上可拖动的切换按钮。点一下开启或关闭触屏左键长按，拖动可调整位置。</string>
+    <string name="touch_hold_left_hint">开启后，手指碰到游戏画面即按住鼠标左键，滑动可继续拖动光标或瞄准，手指抬起时松开。</string>
     <string name="touch_hold_left_action">触屏左键长按（切换）</string>
     <string name="touch_hold_left_action_hint">按下此按钮可开启或关闭“触屏即长按左键”，不会向游戏发送点击。</string>
 </resources>

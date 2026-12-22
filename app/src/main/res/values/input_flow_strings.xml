@@ -39,6 +39,7 @@
     <string name="flow_route_pad">Gamepad</string>
     <string name="flow_route_keys">Keys &amp; mouse</string>
     <string name="flow_route_none">Nothing</string>
+    <string name="flow_route_special">Special</string>
     <string name="flow_acts_as">Acts as</string>
     <string name="flow_steam_remap_hint">Steam Input can remap buttons too. Change a button here or in Steam, not both.</string>
     <string name="flow_mouse_touch">Mouse and touch</string>

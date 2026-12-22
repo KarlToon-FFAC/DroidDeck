@@ -23,6 +23,33 @@ enum class InputControl(val id: String, val label: String, val dimensions: Int =
 
 enum class InputCommand { MENU, KEYBOARD, STEAM, QUICK_ACCESS, GAME_ZOOM_IN, GAME_ZOOM_OUT }
 
+enum class TouchHoldTrigger(val key: String) {
+    TOGGLE_TOUCH("toggle-touch"),
+    HOLD_DRAG("hold-drag"),
+    TOGGLE_LOCK("toggle-lock");
+
+    companion object {
+        fun fromKey(key: String?): TouchHoldTrigger = entries.firstOrNull { it.key == key } ?: TOGGLE_TOUCH
+    }
+}
+
+enum class TouchHoldDragMode(val key: String) {
+    AUTO("auto"),
+    RELATIVE("relative"),
+    DIRECT("direct");
+
+    companion object {
+        fun fromKey(key: String?): TouchHoldDragMode = entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+sealed interface SlideStickHoldAction {
+    data object None : SlideStickHoldAction
+    data class Native(val target: InputControl? = null) : SlideStickHoldAction
+    data class Keys(val codes: List<Int>) : SlideStickHoldAction
+    data class MouseButton(val code: Int) : SlideStickHoldAction
+}
+
 sealed interface InputAction {
     data class Native(val target: InputControl? = null) : InputAction
     data object Disabled : InputAction
@@ -32,9 +59,26 @@ sealed interface InputAction {
     data class Directions(val up: Int, val right: Int, val down: Int, val left: Int, val diagonals: List<Int>? = null) : InputAction
     data class Pointer(val speed: Float = 900f) : InputAction
     data class Scroll(val speed: Float = 10f, val horizontal: Boolean = false) : InputAction
-    /** Toggles "touch holds the left mouse button" for the running session. */
-    data object TouchHoldLeft : InputAction
+    data class TouchHoldLeft(
+        val trigger: TouchHoldTrigger = TouchHoldTrigger.TOGGLE_TOUCH,
+        val dragMode: TouchHoldDragMode = TouchHoldDragMode.AUTO,
+        val sensitivity: Float = 1.0f,
+        val moveBeforePress: Boolean = true,
+        val dragDeadzoneDp: Int = 0,
+        val highlightActive: Boolean = true,
+    ) : InputAction
+    data class SlideStick(
+        val target: SlideStickTarget = SlideStickTarget.LEFT,
+        val holdAction: SlideStickHoldAction = SlideStickHoldAction.Native(),
+        val releaseHoldMs: Int = SLIDE_STICK_RELEASE_HOLD_MS.toInt(),
+        val deadZonePercent: Int = 11,
+        val radiusScale: Float = 1.0f,
+        val showIndicator: Boolean = true,
+    ) : InputAction
 }
+
+val InputAction.isSpecial: Boolean
+    get() = this is InputAction.TouchHoldLeft || this is InputAction.SlideStick
 
 data class InputProfile(
     val id: String,
@@ -62,7 +106,10 @@ data class InputProfile(
         val click = elementClickAction(role, element).takeIf {
             clicks[role]?.get(element.id) != stock.clicks[role]?.get(element.id) || it != stock.elementClickAction(role, element)
         }
-        listOfNotNull(action, click).any { it is InputAction.MouseButton && it.code == PointerGestures.BTN_LEFT }
+        listOfNotNull(action, click).any {
+            (it is InputAction.MouseButton && it.code == PointerGestures.BTN_LEFT) ||
+                (it as? InputAction.SlideStick)?.holdAction == SlideStickHoldAction.MouseButton(PointerGestures.BTN_LEFT)
+        }
     }
 
     companion object {
@@ -103,9 +150,19 @@ internal fun defaultElementClick(element: InputSurfaceElement, action: InputActi
     return (action as? InputAction.Native)?.let { click(it.target ?: element.control) }?.let { InputAction.Native(it) } ?: InputAction.Disabled
 }
 
-internal fun InputAction.validForClick(): Boolean = if (this is InputAction.Native)
-    target != null && target.dimensions == 1 && target != InputControl.LT && target != InputControl.RT
-else validFor(InputControl.A)
+internal fun InputAction.validForClick(): Boolean = when (this) {
+    is InputAction.Native -> target != null && target.dimensions == 1 && target != InputControl.LT && target != InputControl.RT
+    is InputAction.SlideStick -> false
+    is InputAction.TouchHoldLeft -> trigger != TouchHoldTrigger.HOLD_DRAG && validFor(InputControl.A)
+    else -> validFor(InputControl.A)
+}
+
+internal fun SlideStickHoldAction.validFor(control: InputControl): Boolean = when (this) {
+    SlideStickHoldAction.None -> true
+    is SlideStickHoldAction.Native -> target == null || (control.isPad == target.isPad && target.dimensions == 1 && !target.isTrackpad)
+    is SlideStickHoldAction.Keys -> codes.isNotEmpty() && codes.size <= 8 && codes.distinct().size == codes.size && codes.all { it in 1..255 }
+    is SlideStickHoldAction.MouseButton -> code in 272..276
+}
 
 internal fun InputAction.validFor(control: InputControl): Boolean = when (this) {
     is InputAction.Native -> target == null || (control.isPad == target.isPad && control.dimensions == target.dimensions &&
@@ -115,5 +172,8 @@ internal fun InputAction.validFor(control: InputControl): Boolean = when (this) 
     is InputAction.Directions -> control.dimensions == 2 && listOf(up, right, down, left).all { it in 0..255 } && (diagonals == null || diagonals.size == 4 && diagonals.all { it in 0..255 })
     is InputAction.Pointer -> control.dimensions == 2 && speed.isFinite() && speed in 100f..3000f
     is InputAction.Scroll -> control.dimensions == 2 && speed.isFinite() && speed in 1f..60f
+    is InputAction.TouchHoldLeft -> control.dimensions == 1 && sensitivity.isFinite() && sensitivity in 0.3f..3.0f && dragDeadzoneDp in 0..16
+    is InputAction.SlideStick -> control.dimensions == 1 && target != SlideStickTarget.NONE && releaseHoldMs in 0..250 &&
+        deadZonePercent in 0..35 && radiusScale.isFinite() && radiusScale in 0.6f..2.0f && holdAction.validFor(control)
     else -> true
 }

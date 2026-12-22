@@ -492,6 +492,18 @@ internal fun inputName(value: String): String = value.trim().also { require(it.i
 fun newInputId(): String = UUID.randomUUID().toString()
 
 internal fun InputAction.validFor(element: InputSurfaceElement): Boolean = when {
+    this is InputAction.SlideStick -> (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER) &&
+        target != SlideStickTarget.NONE && releaseHoldMs in 0..250 && deadZonePercent in 0..35 &&
+        radiusScale.isFinite() && radiusScale in 0.6f..2.0f &&
+        when (val ha = holdAction) {
+            is SlideStickHoldAction.Native -> ha.target == null || (ha.target.dimensions == 1 && !ha.target.isTrackpad)
+            else -> ha.validFor(element.control)
+        }
+    this is InputAction.TouchHoldLeft -> if (trigger == TouchHoldTrigger.HOLD_DRAG) {
+        (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER) && validFor(element.control)
+    } else {
+        element.control.dimensions == 1 && validFor(element.control)
+    }
     this !is InputAction.Native -> validFor(element.control)
     element.id.startsWith("legacy:") && element.kind == InputElementKind.BUTTON && target in setOf(InputControl.L3, InputControl.R3) -> true
     element.id.startsWith("legacy:") -> validFor(element.control)

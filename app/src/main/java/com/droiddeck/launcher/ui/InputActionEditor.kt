@@ -16,13 +16,16 @@ import com.droiddeck.launcher.input.*
 internal class InputActionDraft(initial: InputAction) {
     var action by mutableStateOf(initial)
     private val drafts = mutableMapOf<String, InputAction>()
-    var localType by mutableStateOf(typeOf(initial).takeUnless { it == "native" || it == "disabled" } ?: "keys")
+    var specialType by mutableStateOf(typeOf(initial).takeIf { it == "touch-hold-left" || it == "slide-stick" } ?: "touch-hold-left")
+        private set
+    var localType by mutableStateOf(typeOf(initial).takeUnless { it == "native" || it == "disabled" || it == "touch-hold-left" || it == "slide-stick" } ?: "keys")
         private set
 
     fun switch(type: String, initial: () -> InputAction) {
         drafts[typeOf(action)] = action
         action = drafts[type] ?: initial()
-        if (type != "native" && type != "disabled") localType = type
+        if (type == "touch-hold-left" || type == "slide-stick") specialType = type
+        else if (type != "native" && type != "disabled") localType = type
     }
 
     companion object {
@@ -30,7 +33,8 @@ internal class InputActionDraft(initial: InputAction) {
             is InputAction.Native -> "native"; InputAction.Disabled -> "disabled"
             is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command"
             is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"
-            is InputAction.Directions -> "directions"; InputAction.TouchHoldLeft -> "touch-hold-left"; is InputAction.Keys -> "keys"
+            is InputAction.Directions -> "directions"; is InputAction.TouchHoldLeft -> "touch-hold-left"
+            is InputAction.SlideStick -> "slide-stick"; is InputAction.Keys -> "keys"
         }
     }
 }
@@ -57,7 +61,7 @@ internal fun InputActionEditor(
     }
 }
 
-/** Where an action goes (the controller, DroidDeck's own input, or nowhere) and its settings. Edits [draft] in place. */
+/** Where an action goes (the controller, DroidDeck's own input, special, or nowhere) and its settings. Edits [draft] in place. */
 @Composable
 internal fun InputActionFields(
     host: MenuHost, control: InputControl, draft: InputActionDraft,
@@ -66,39 +70,86 @@ internal fun InputActionFields(
     val context = LocalContext.current
     var keys by remember { mutableStateOf(false) }
     var direction by remember { mutableStateOf<Int?>(null) }
+    val specialAvailable = control.dimensions == 1
+    var specialDetails by remember(element?.id, control, click) { mutableStateOf(false) }
+    LaunchedEffect(draft.action.isSpecial) { if (!draft.action.isSpecial) specialDetails = false }
     val nativeOptions = remember(control, element, nativeTargets, click) {
         (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList())
             .filter { it.validAs(control, element, click) }
     }
-    val route = when (draft.action) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
-    SheetChips(listOf(stringResource(R.string.flow_route_pad), stringResource(R.string.flow_route_keys), stringResource(R.string.flow_route_none)), route, width = 64.dp) {
-        when (it) {
-            0 -> draft.switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
-            2 -> draft.switch("disabled") { InputAction.Disabled }
-            else -> draft.switch(draft.localType) { InputAction.Keys(listOf(28)) }
+    if (specialAvailable) {
+        val route = when {
+            draft.action is InputAction.Native -> 0
+            draft.action.isSpecial -> 2
+            draft.action == InputAction.Disabled -> 3
+            else -> 1
+        }
+        SheetChips(
+            listOf(
+                stringResource(R.string.flow_route_pad),
+                stringResource(R.string.flow_route_keys),
+                stringResource(R.string.flow_route_special),
+                stringResource(R.string.flow_route_none),
+            ),
+            route,
+            width = 56.dp,
+            useDropdown = { false },
+        ) {
+            when (it) {
+                0 -> draft.switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
+                1 -> draft.switch(draft.localType) { InputAction.Keys(listOf(28)) }
+                2 -> draft.switch(draft.specialType.takeIf { type -> type != "slide-stick" || specialSlideStickAllowed(element, click) } ?: "touch-hold-left") { InputAction.TouchHoldLeft() }
+                3 -> draft.switch("disabled") { InputAction.Disabled }
+            }
+        }
+    } else {
+        val route = when (draft.action) { is InputAction.Native -> 0; InputAction.Disabled -> 2; else -> 1 }
+        SheetChips(listOf(stringResource(R.string.flow_route_pad), stringResource(R.string.flow_route_keys), stringResource(R.string.flow_route_none)), route, width = 64.dp) {
+            when (it) {
+                0 -> draft.switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
+                2 -> draft.switch("disabled") { InputAction.Disabled }
+                else -> draft.switch(draft.localType) { InputAction.Keys(listOf(28)) }
+            }
         }
     }
     Spacer(Modifier.height(16.dp))
-    when (route) {
-        0 -> SettingsGroup(stringResource(R.string.flow_route_pad)) {
+    when {
+        draft.action is InputAction.Native -> SettingsGroup(stringResource(R.string.flow_route_pad)) {
             ChoiceRow(host, "native-target", stringResource(R.string.flow_acts_as), stringResource(R.string.input_controller_route_hint),
                 nativeOptions.map { it to (it.target?.label ?: if (nativeTargets) stringResource(R.string.flow_as_itself, if (element?.dpadPiece == true) stringResource(R.string.input_element_dpad) else control.label) else stringResource(R.string.input_normal_binding)) },
                 draft.action as InputAction.Native) { draft.action = it }
         }
-        2 -> Text(stringResource(R.string.input_disabled_hint), Modifier.padding(16.dp))
+        draft.action.isSpecial -> if (specialDetails) {
+            SpecialActionDetailPane(host, draft.action, { draft.action = it }) {
+                host.open = null
+                specialDetails = false
+            }
+        } else {
+            SpecialActionFields(
+                host, control, element, click, draft.action,
+                onActionChange = { draft.action = it },
+                onSwitchSpecial = { type ->
+                    draft.switch(type) { if (type == "slide-stick") InputAction.SlideStick() else InputAction.TouchHoldLeft() }
+                },
+                onOpenDetails = {
+                    host.open = null
+                    specialDetails = true
+                },
+            )
+        }
+        draft.action == InputAction.Disabled -> Text(stringResource(R.string.input_disabled_hint), Modifier.padding(16.dp))
         else -> {
             val types = listOf("keys" to stringResource(R.string.input_keys), "mouse" to stringResource(R.string.input_mouse_click),
-                "command" to stringResource(R.string.input_command)) +
-                (if (element != null && !click) listOf("touch-hold-left" to stringResource(R.string.touch_hold_left_action)) else emptyList()) + if (control.dimensions == 2) listOf(
+                "command" to stringResource(R.string.input_command)) + if (control.dimensions == 2) listOf(
                 "pointer" to stringResource(R.string.input_pointer), "scroll" to stringResource(R.string.input_scroll),
                 "directions" to stringResource(R.string.input_direction_keys)) else emptyList()
-            val type = when (draft.action) { is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command"; InputAction.TouchHoldLeft -> "touch-hold-left";
+            val type = when (draft.action) { is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command";
                 is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"; is InputAction.Directions -> "directions"; else -> "keys" }
             SettingsGroup(stringResource(R.string.input_action)) {
                 ChoiceRow(host, "action-type", stringResource(R.string.input_action), null, types, type) {
                     draft.switch(it) { when (it) { "mouse" -> InputAction.MouseButton(272); "command" -> InputAction.Command(InputCommand.MENU);
                         "pointer" -> InputAction.Pointer(); "scroll" -> InputAction.Scroll();
-                        "directions" -> InputAction.Directions(103, 106, 108, 105); "touch-hold-left" -> InputAction.TouchHoldLeft
+                        "directions" -> InputAction.Directions(103, 106, 108, 105);
                         else -> InputAction.Keys(listOf(28)) } }
                 }
                 if (!click && draft.action !is InputAction.Pointer && draft.action !is InputAction.Scroll && draft.action !is InputAction.Directions) {
@@ -115,8 +166,6 @@ internal fun InputActionFields(
                     is InputAction.Keys -> ActionRow(stringResource(R.string.input_keys), actionLabel(action), stringResource(R.string.ctrl_edit), { keys = true })
                     is InputAction.MouseButton -> ChoiceRow(host, "mouse-button", stringResource(R.string.input_mouse_click), null,
                         (272..274).map { it to actionLabel(InputAction.MouseButton(it)) }, action.code) { draft.action = InputAction.MouseButton(it) }
-                    InputAction.TouchHoldLeft -> Text(stringResource(R.string.touch_hold_left_action_hint), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     is InputAction.Command -> ChoiceRow(host, "command", stringResource(R.string.input_command), null,
                         InputCommand.entries.map { it to commandLabel(it) }, action.command) { draft.action = InputAction.Command(it) }
                     is InputAction.Pointer -> {
