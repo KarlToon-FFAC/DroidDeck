@@ -80,7 +80,12 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "cmake;3.22.1" >/dev/null
+          set +o pipefail
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "cmake;3.22.1" >/dev/null
+          test -d "$sdk/ndk/${NDK_VERSION}"
+          test -d "$sdk/cmake/3.22.1"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           echo "NDK=$sdk/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
