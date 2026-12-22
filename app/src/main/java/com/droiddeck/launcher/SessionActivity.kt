@@ -283,9 +283,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                                 movePointer(touchHoldCursorX, touchHoldCursorY)
                                 if (::touchpad.isInitialized) touchpad.place(touchHoldCursorX, touchHoldCursorY)
                             }
+                            touchHoldLeft.setButtonHoldActive(true, action)
                             heldButtons.set(TOUCH_HOLD_BUTTON_SOURCE, PointerGestures.BTN_LEFT, true)
+                            syncTouchHoldState()
                         } else {
+                            touchHoldLeft.setButtonHoldActive(false, action)
                             heldButtons.set(TOUCH_HOLD_BUTTON_SOURCE, PointerGestures.BTN_LEFT, false)
+                            restoreTouchHoldPadClicks()
+                            syncTouchHoldState()
                         }
                     }
                 }
@@ -4846,6 +4851,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         Thread(runnable, "gamescope-convar").apply { isDaemon = true }
     }
     @Volatile private var desiredRelativeMouseMode = 0
+    private var inputHasTouchHoldDrag = false
+    @Volatile private var touchHoldRelativeMouse = false
 
     @Volatile private var relativeMouseRetries = 0
 
@@ -4855,12 +4862,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         requestRelativeMouse()
     }
 
+    private fun updateTouchHoldRelativeMouse() {
+        val need = touchHoldLeft.enabled || touchHoldLeft.lockActive || touchHoldLeft.buttonHoldActive || inputHasTouchHoldDrag
+        if (touchHoldRelativeMouse != need) {
+            touchHoldRelativeMouse = need
+            relativeMouseRetries = 0
+            requestRelativeMouse()
+        }
+    }
+
     private fun requestRelativeMouse() {
         runCatching { gamescopeConvarRequests.execute { applyRelativeMouse() } }
     }
 
     private fun applyRelativeMouse() {
         val wanted = desiredRelativeMouseMode
+        val touchHold = touchHoldRelativeMouse
         val touchpadRoute = com.droiddeck.launcher.input.TouchRouter.decide(com.droiddeck.launcher.input.TouchRouter.Snapshot(
             uiBlocking = false,
             mode = routedTouchMode,
@@ -4868,11 +4885,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             steamSession = SessionState.mode == SessionService.MODE_STEAM,
             steamDesktopUi = SessionState.steamUi == "desktop",
         )) == com.droiddeck.launcher.input.TouchRouter.Route.TOUCHPAD
-        val mode = com.droiddeck.launcher.input.TouchGestureConfig.gamescopeRelativeMouse(wanted, pointerAttached(), touchpadRoute)
+        val mode = com.droiddeck.launcher.input.TouchGestureConfig.gamescopeRelativeMouse(wanted, pointerAttached(), touchpadRoute, touchHold)
         if (appliedRelativeMouseMode == mode) return
         if (AgentGuest.setGamescopeConvar(this, "relative_mouse", mode)) appliedRelativeMouseMode = mode
         else if (relativeMouseRetries++ < RELATIVE_MOUSE_MAX_RETRIES) uiHandler.postDelayed({ requestRelativeMouse() }, 2_000)
-        if (desiredRelativeMouseMode != wanted) requestRelativeMouse()
+        if (desiredRelativeMouseMode != wanted || touchHoldRelativeMouse != touchHold) requestRelativeMouse()
     }
 
     @Volatile private var desiredOverlayPlanes = -1
@@ -5370,7 +5387,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 scope = if (game != null) name else getString(R.string.flow_shared_defaults_of,
                     com.droiddeck.launcher.ui.profileLabel(this, library.profile(library.activeId(desktop, null)))),
                 gameEdit = game?.let { com.droiddeck.launcher.ui.GameInputEdit(desktop, it, name, role) },
-                wasInherited = game != null && library.games[game]?.parts?.containsKey(role) != true,
+                wasInherited = game != null && library.games[library.resolveGameKey(game)]?.parts?.containsKey(role) != true,
             )
         }.onFailure { Toast.makeText(this, it.message ?: getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }.getOrNull()
         leaveImmersiveForDialog(); releasePads(); drawerOpen = false
@@ -5385,7 +5402,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val edit = target?.takeIf { it.wasInherited }?.gameEdit
         if (edit != null) runCatching {
             val library = com.droiddeck.launcher.input.InputLibraries.read(this)
-            if (library.games[edit.game]?.parts?.containsKey(edit.role) == true &&
+            if (library.games[library.resolveGameKey(edit.game)]?.parts?.containsKey(edit.role) == true &&
                 library.gameChanges(edit.desktop, edit.game, edit.role) == 0)
                 com.droiddeck.launcher.input.InputLibraries.update(this) { it.resetGame(edit.game, edit.role) }
         }
@@ -5761,14 +5778,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun stickDeadZone(): Int =
-        inputGameKey()?.let { com.droiddeck.launcher.input.InputLibraries.read(this).games[it]?.deadZone } ?: ControllerPrefs.deadZone(this)
+        inputGameKey()?.let { key ->
+            val library = com.droiddeck.launcher.input.InputLibraries.read(this)
+            library.games[library.resolveGameKey(key)]?.deadZone
+        } ?: ControllerPrefs.deadZone(this)
 
     private fun refreshInputProfile() {
         val library = com.droiddeck.launcher.input.InputLibraries.read(this)
         val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()
         SessionState.inputGame = game
-        gameDeadZone = game?.let { library.games[it]?.deadZone }
+        gameDeadZone = game?.let { library.games[library.resolveGameKey(it)]?.deadZone }
         padBridge?.setStickDeadZone(gameDeadZone ?: ControllerPrefs.deadZone(this))
         inputProfile = library.compileActive(desktop, secondScreenMode.panel(this), game)
         stockInputProfile = library.compileStock(desktop, secondScreenMode.panel(this), game)
@@ -5787,6 +5807,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             inputProfile.elements.values.any { bindings -> bindings.values.any(usesPointer) } ||
             inputProfile.clicks.values.any { bindings -> bindings.values.any(usesPointer) } ||
             inputProfile.keys.any { usesPointer(it.action) }
+        val usesTouchHoldDrag: (InputAction) -> Boolean = {
+            it is InputAction.TouchHoldLeft && it.trigger == com.droiddeck.launcher.input.TouchHoldTrigger.HOLD_DRAG
+        }
+        inputHasTouchHoldDrag = inputProfile.bindings.values.any { bindings -> bindings.values.any(usesTouchHoldDrag) } ||
+            inputProfile.elements.values.any { bindings -> bindings.values.any(usesTouchHoldDrag) } ||
+            inputProfile.clicks.values.any { bindings -> bindings.values.any(usesTouchHoldDrag) } ||
+            inputProfile.keys.any { usesTouchHoldDrag(it.action) }
+        updateTouchHoldRelativeMouse()
         physicalInputBindings?.configure(inputProfile.keys)
         padBridge?.setInputProfile(inputProfile)
         refreshAirTriggers()
@@ -6176,6 +6204,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!writer.open()) return
         heldButtons.clear()
         evdevMouseActive = true
+        resyncTouchHoldButtons()
         lastMouseX = Float.NaN
         lastMouseY = Float.NaN
         Log.i(TAG, "raw mouse channel active (pointer locked)")
@@ -6186,7 +6215,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         heldButtons.clear()
         mouseWriter?.softRelease()
         evdevMouseActive = false
+        resyncTouchHoldButtons()
         Log.i(TAG, "raw mouse channel idle")
+    }
+
+    private fun resyncTouchHoldButtons() {
+        if (touchHoldLeft.holding) heldButtons.set(TOUCH_HOLD_LEFT_SOURCE, PointerGestures.BTN_LEFT, true)
+        if (touchHoldLeft.lockActive) heldButtons.set(TOUCH_HOLD_LOCK_SOURCE, PointerGestures.BTN_LEFT, true)
+        if (touchHoldLeft.buttonHoldActive) heldButtons.set(TOUCH_HOLD_BUTTON_SOURCE, PointerGestures.BTN_LEFT, true)
     }
 
     private fun releaseEvdevMouse(): Unit = synchronized(heldButtons) {
@@ -6429,7 +6465,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     /** Routes a finger stream through the hold mode when it is on. Returns true when the event was consumed. */
     private fun touchHoldLeftTouch(event: MotionEvent): Boolean {
-        if (!touchHoldLeft.enabled && !touchHoldLeft.lockActive && !touchHoldLeft.tracking) return false
+        if (!touchHoldLeft.enabled && !touchHoldLeft.lockActive && !touchHoldLeft.buttonHoldActive && !touchHoldLeft.tracking) return false
         if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return false
         if (PenStream.penIndex(event) >= 0) return false
         val action = event.actionMasked
@@ -6488,9 +6524,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         } else {
             beforePress = null
         }
+        val prevActivePointer = touchHoldLeft.activePointerId
         if (!touchHoldLeft.onTouch(mapped, event.getPointerId(event.actionIndex), present, beforePress)) return false
+        if (action == MotionEvent.ACTION_POINTER_UP && touchHoldLeft.activePointerId >= 0 && touchHoldLeft.activePointerId != prevActivePointer) {
+            val idx = event.findPointerIndex(touchHoldLeft.activePointerId)
+            if (idx >= 0) {
+                val nx = event.getX(idx)
+                val ny = event.getY(idx)
+                touchHoldDownX = nx
+                touchHoldDownY = ny
+                touchHoldLastX = nx
+                touchHoldLastY = ny
+            }
+        }
         when (action) {
-            MotionEvent.ACTION_MOVE -> if ((wasHolding && touchHoldLeft.holding) || touchHoldLeft.lockActive) touchHoldMove(event, cfg)
+            MotionEvent.ACTION_MOVE -> if ((wasHolding && touchHoldLeft.holding) || touchHoldLeft.lockActive || touchHoldLeft.buttonHoldActive) touchHoldMove(event, cfg)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 sessionTouchDown = false
                 restoreTouchHoldPadClicks()
@@ -6506,10 +6554,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val area = pointerSurfaceRect() ?: drawnRect() ?: return false
         if (CompositorHost.isStarted && outputView().width > 0 && outputView().height > 0 &&
             WaylandCompositor.nativeCursorInputPos(cursorPosBuf)) {
-            val x = cursorPosBuf[0] / InputSpace.WIDTH.toFloat() * outputView().width
-            val y = cursorPosBuf[1] / InputSpace.HEIGHT.toFloat() * outputView().height
-            touchHoldCursorX = x.coerceIn(area.left, area.right)
-            touchHoldCursorY = y.coerceIn(area.top, area.bottom)
+            if (cursorPosBuf[0] == 0 && cursorPosBuf[1] == 0 && cursorPos.x < 0f && cursorPos.y < 0f) {
+                touchHoldCursorX = area.centerX()
+                touchHoldCursorY = area.centerY()
+            } else {
+                val x = cursorPosBuf[0] / InputSpace.WIDTH.toFloat() * outputView().width
+                val y = cursorPosBuf[1] / InputSpace.HEIGHT.toFloat() * outputView().height
+                touchHoldCursorX = x.coerceIn(area.left, area.right)
+                touchHoldCursorY = y.coerceIn(area.top, area.bottom)
+            }
         } else if (cursorPos.x >= 0f && cursorPos.y >= 0f) {
             touchHoldCursorX = cursorPos.x.coerceIn(area.left, area.right)
             touchHoldCursorY = cursorPos.y.coerceIn(area.top, area.bottom)
@@ -6531,10 +6584,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         val area = pointerSurfaceRect() ?: drawnRect() ?: return
         if (!touchHoldCursorValid) syncTouchHoldCursorAnchor()
-        touchHoldCursorX = (touchHoldCursorX + dx * sensitivity).coerceIn(area.left, area.right)
-        touchHoldCursorY = (touchHoldCursorY + dy * sensitivity).coerceIn(area.top, area.bottom)
-        movePointer(touchHoldCursorX, touchHoldCursorY)
-        if (::touchpad.isInitialized) touchpad.place(touchHoldCursorX, touchHoldCursorY)
+        val (nextX, overflowX) = com.droiddeck.launcher.input.computeRelativeOverflow(
+            touchHoldCursorX, dx * sensitivity, area.left, area.right)
+        val (nextY, overflowY) = com.droiddeck.launcher.input.computeRelativeOverflow(
+            touchHoldCursorY, dy * sensitivity, area.top, area.bottom)
+        if (nextX != touchHoldCursorX || nextY != touchHoldCursorY) {
+            touchHoldCursorX = nextX
+            touchHoldCursorY = nextY
+            movePointer(touchHoldCursorX, touchHoldCursorY)
+            if (::touchpad.isInitialized) touchpad.place(touchHoldCursorX, touchHoldCursorY)
+        }
+        if (overflowX != 0f || overflowY != 0f) {
+            val scale = sceneScale(drawnRect() ?: area)
+            sendSceneDelta(overflowX * scale, overflowY * scale)
+        }
     }
 
     private fun touchHoldMove(event: MotionEvent, cfg: com.droiddeck.launcher.input.InputAction.TouchHoldLeft) {
@@ -6577,14 +6640,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun syncTouchHoldState() {
-        val active = touchHoldLeft.enabled || touchHoldLeft.lockActive
+        val active = touchHoldLeft.enabled || touchHoldLeft.lockActive || touchHoldLeft.buttonHoldActive
         val trigger = when {
             touchHoldLeft.lockActive -> com.droiddeck.launcher.input.TouchHoldTrigger.TOGGLE_LOCK
+            touchHoldLeft.buttonHoldActive -> com.droiddeck.launcher.input.TouchHoldTrigger.HOLD_DRAG
             touchHoldLeft.enabled -> com.droiddeck.launcher.input.TouchHoldTrigger.TOGGLE_TOUCH
             else -> null
         }
         touchHoldLeftOn = active
         com.droiddeck.launcher.input.TouchHoldLeftState.setActive(active, trigger, touchHoldLeft.config)
+        updateTouchHoldRelativeMouse()
     }
 
     private fun setTouchHoldLeft(on: Boolean, config: com.droiddeck.launcher.input.InputAction.TouchHoldLeft = touchHoldLeft.config) {

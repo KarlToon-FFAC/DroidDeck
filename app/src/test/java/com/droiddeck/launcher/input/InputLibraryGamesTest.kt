@@ -260,4 +260,67 @@ class InputLibraryGamesTest {
         SessionPrefs.setOscMode(context, SessionPrefs.OSC_STEAM_TOUCH)
         assertEquals(SessionPrefs.OSC_STEAM_TOUCH, SessionPrefs.oscMode(context, steamSession = true))
     }
+
+    @Test fun bareAndPrefixedSteamGameKeysShareTheSameGameEntry() {
+        val base = library().duplicateProfile(InputProfile.GAME, "Custom", "custom")
+        val saved = base
+            .withGameProfile("620", "Portal 2", "custom")
+            .withGameControl(false, "620", "Portal 2", InputControl.A, jump)
+            .withGameDeadZone("620", "Portal 2", 15)
+            .withGamePart(false, "620", "Portal 2", InputRole.PRIMARY)
+        val ownPart = saved.activePart(false, InputRole.PRIMARY, "620")
+        val ownPreset = saved.preset(ownPart.bindings)
+        val button = saved.activeLayout(false, InputRole.PRIMARY, "620")!!.elements.first { it.kind == InputElementKind.BUTTON }
+        val customized = saved.withPreset(ownPreset.copy(elements = ownPreset.elements + (button.id to InputAction.TouchHoldLeft())))
+
+        assertEquals("custom", customized.activeId(false, "game:620"))
+        assertEquals(ownPart, customized.activePart(false, InputRole.PRIMARY, "game:620"))
+        assertEquals(jump, customized.compileActive(false, game = "game:620").action(InputRole.PHYSICAL, InputControl.A))
+        assertEquals(InputAction.TouchHoldLeft(), customized.activeBindings(false, InputRole.PRIMARY, "game:620").action(button))
+        assertEquals(customized.gameChanges(false, "620"), customized.gameChanges(false, "game:620"))
+        assertTrue(customized.gameChanges(false, "game:620", InputRole.PRIMARY) > 0)
+
+        val updatedViaPrefixed = customized.withGameDeadZone("game:620", "Portal 2", 20)
+            .withGameControl(false, "game:620", "Portal 2", InputControl.B, InputAction.Disabled)
+        assertEquals(setOf("620"), updatedViaPrefixed.games.keys)
+        assertEquals(20, updatedViaPrefixed.games.getValue("620").deadZone)
+        assertEquals(InputAction.Disabled, updatedViaPrefixed.compileActive(false, game = "620").action(InputRole.PHYSICAL, InputControl.B))
+        assertTrue(updatedViaPrefixed.resetGame("game:620").games.isEmpty())
+
+        val prefixedSaved = base
+            .withGameControl(false, "game:413150", "Stardew Valley", InputControl.A, jump)
+            .withGameDeadZone("game:413150", "Stardew Valley", 12)
+        assertEquals(jump, prefixedSaved.compileActive(false, game = "413150").action(InputRole.PHYSICAL, InputControl.A))
+        assertEquals(1, prefixedSaved.gameChanges(false, "413150"))
+        val updatedViaBare = prefixedSaved.withGameDeadZone("413150", "Stardew Valley", 25)
+        assertEquals(setOf("game:413150"), updatedViaBare.games.keys)
+        assertEquals(25, updatedViaBare.games.getValue("game:413150").deadZone)
+        assertTrue(updatedViaBare.resetGame("413150").games.isEmpty())
+    }
+
+    @Test fun gameChangesCountsSpecialActionOverridesEvenWhenLayoutIdMatchesBase() {
+        val button = InputSurfaceElement(InputControl.A, .1f, .1f, .2f, .2f, id = "btn-a", kind = InputElementKind.BUTTON, name = "A")
+        val sharedLayout = SavedInputLayout("shared-special", "Shared", listOf(button), screen = InputLayoutScreen.MAIN)
+        val base = library().withLayout(sharedLayout).chooseLayout(InputProfile.GAME, InputRole.PRIMARY, sharedLayout.id)
+        val basePreset = base.preset(base.activePart(false, InputRole.PRIMARY).bindings)
+
+        val touchHoldPreset = basePreset.copy(id = "game-touch-hold", name = "Game / primary",
+            elements = basePreset.elements + (button.id to InputAction.TouchHoldLeft()))
+        val withTouchHold = base.withPreset(touchHoldPreset).copy(
+            games = mapOf("620" to GameInput("Portal 2", parts = mapOf(InputRole.PRIMARY to InputPart(touchHoldPreset.id, sharedLayout.id)))))
+        withTouchHold.validate()
+        assertEquals(1, withTouchHold.gameChanges(false, "620", InputRole.PRIMARY))
+
+        val slideStickPreset = basePreset.copy(id = "game-slide-stick", name = "Game / primary",
+            elements = basePreset.elements + (button.id to InputAction.SlideStick(target = SlideStickTarget.RIGHT)))
+        val withSlideStick = base.withPreset(slideStickPreset).copy(
+            games = mapOf("620" to GameInput("Portal 2", parts = mapOf(InputRole.PRIMARY to InputPart(slideStickPreset.id, sharedLayout.id)))))
+        withSlideStick.validate()
+        assertEquals(1, withSlideStick.gameChanges(false, "620", InputRole.PRIMARY))
+
+        val unchangedPreset = basePreset.copy(id = "game-unchanged", name = "Game / primary")
+        val unchanged = base.withPreset(unchangedPreset).copy(
+            games = mapOf("620" to GameInput("Portal 2", parts = mapOf(InputRole.PRIMARY to InputPart(unchangedPreset.id, sharedLayout.id)))))
+        assertEquals(0, unchanged.gameChanges(false, "620", InputRole.PRIMARY))
+    }
 }

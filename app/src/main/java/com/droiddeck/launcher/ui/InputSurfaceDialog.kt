@@ -323,8 +323,8 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                 else e.copy(name = savedLayout.elements.firstOrNull { it.id == e.id }?.name?.takeIf { it.isNotBlank() } ?: e.control.label) }
             val framed = OnScreenLayout.withFrame(context, layout, named, draft.aspect, draft.layoutScale, draft.gamepadFrame)
             return library.withLayout(framed.copy(style = framed.style.copy(hidden = draft.hidden))).withPreset(bindings.copy(
-                    elements = draft.actions.filterKeys { id -> draft.elements.any { it.id == id } },
-                    clicks = draft.clicks.filterKeys { id -> draft.elements.any { it.id == id && it.hasClick } },
+                    elements = draft.actions.filterKeys { id -> framed.elements.any { it.id == id } },
+                    clicks = draft.clicks.filterKeys { id -> framed.elements.any { it.id == id && it.hasClick } },
                 ))
         }
         var forked: String? = null
@@ -530,7 +530,7 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
     val current = if (clicking) draft.clickAction(element) else draft.action(element)
     val actionDraft = remember(element.id, clicking) { InputActionDraft(current) }
     val control = if (clicking) InputControl.A else element.control
-    LaunchedEffect(actionDraft.action) {
+    fun commitActionDraft() {
         val next = actionDraft.action
         if (next.validAs(control, element.takeUnless { clicking }, clicking)) {
             val changed = if (clicking) draft.clickAction(element) != next else draft.action(element) != next
@@ -543,6 +543,7 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
             }
         }
     }
+    LaunchedEffect(actionDraft.action) { commitActionDraft() }
     // Undo, or any other change to the saved action, shows here too.
     LaunchedEffect(current) { if (actionDraft.action != current) actionDraft.action = current }
     var appearance by remember(element.id) { mutableStateOf(false) }
@@ -566,11 +567,18 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
                     scope?.let { ScopePill(editingLabel(it, draft.shownAspect)) }
                 }
                 SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
-                PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"), onClick = onSave)
+                PrimaryButton(stringResource(R.string.input_editor_done), compact = true, modifier = Modifier.testTag("input-editor-done"),
+                    onClick = { commitActionDraft(); onSave() })
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (element.hasClick) SheetChips(listOf(stringResource(R.string.input_action), stringResource(R.string.input_click_name, element.name)),
-                    if (clicking) 1 else 0) { click = it == 1 }
+                    if (clicking) 1 else 0) {
+                    val nextClick = it == 1
+                    if (nextClick != click) {
+                        commitActionDraft()
+                        click = nextClick
+                    }
+                }
                 InputActionFields(host, control, actionDraft, element.takeUnless { clicking }, click = clicking)
                 SliderRow(stringResource(R.string.flow_size_control), null, draft.scale, draft.scaleRange, step = 5,
                     format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { draft.scaleSelected(context, it) }
@@ -587,9 +595,9 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
             // Kept outside the scroll so a short panel on a tall phone never hides them.
             FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SecondaryButton(stringResource(R.string.flow_duplicate), enabled = draft.canDuplicate(element), compact = true,
-                    modifier = Modifier.testTag("input-editor-duplicate")) { draft.duplicate(element.id) }
+                    modifier = Modifier.testTag("input-editor-duplicate")) { commitActionDraft(); draft.duplicate(element.id) }
                 SecondaryButton(stringResource(R.string.input_remove_element), compact = true) { draft.remove(element.id) }
-                SecondaryButton(stringResource(R.string.common_close), compact = true) { draft.selected = null }
+                SecondaryButton(stringResource(R.string.common_close), compact = true) { commitActionDraft(); draft.selected = null }
             }
             }
             }

@@ -25,10 +25,21 @@ fun shouldMoveCursor(
     alreadyMoving: Boolean,
 ): Boolean = alreadyMoving || deadzonePx <= 0f || hypot(dxFromDown, dyFromDown) >= deadzonePx
 
+fun computeRelativeOverflow(
+    current: Float,
+    delta: Float,
+    minBound: Float,
+    maxBound: Float,
+): Pair<Float, Float> {
+    val raw = current + delta
+    val clamped = raw.coerceIn(minBound, maxBound)
+    return clamped to (raw - clamped)
+}
+
 /**
  * Pure state machine for "hold left click" touch modes. In [enabled] mode, the first finger presses the left button
- * until that finger or the last finger lifts. In [lockActive] mode, the button is already held by [lockPress] and
- * screen touches only track cursor movement.
+ * until that finger or the last finger lifts. In [lockActive] or [buttonHoldActive] mode, the button is already held
+ * and screen touches only track cursor movement.
  */
 class TouchHoldLeftClick(
     private val press: () -> Unit,
@@ -45,6 +56,9 @@ class TouchHoldLeftClick(
         private set
 
     var lockActive: Boolean = false
+        private set
+
+    var buttonHoldActive: Boolean = false
         private set
 
     /** True while a captured finger stream is in progress (also after the mode was switched off mid-stream). */
@@ -85,6 +99,15 @@ class TouchHoldLeftClick(
         return true
     }
 
+    /** Returns true when the virtual button hold-drag state changed. */
+    fun setButtonHoldActive(on: Boolean, config: InputAction.TouchHoldLeft = this.config): Boolean {
+        this.config = config
+        if (buttonHoldActive == on) return false
+        buttonHoldActive = on
+        if (!on && !enabled && !lockActive) resetTracking()
+        return true
+    }
+
     /**
      * Feeds one touch event. [pointerId] is the id of the pointer that changed (action index), [present] all pointer ids
      * in the event. Returns true when the event belongs to the hold mode and must not reach the normal touch logic.
@@ -95,7 +118,7 @@ class TouchHoldLeftClick(
         present: IntArray,
         beforePress: (() -> Unit)? = null,
     ): Boolean {
-        if (!enabled && !lockActive && !tracking) return false
+        if (!enabled && !lockActive && !buttonHoldActive && !tracking) return false
         when (action) {
             Action.DOWN -> {
                 fingers.clear()
@@ -104,23 +127,33 @@ class TouchHoldLeftClick(
                 tracking = true
                 releasedEarly = false
                 beforePress?.invoke()
-                if (enabled && !lockActive) hold()
+                if (enabled && !lockActive && !buttonHoldActive) hold()
             }
             Action.POINTER_DOWN -> {
-                if (!tracking) return enabled || lockActive
+                if (!tracking) return enabled || lockActive || buttonHoldActive
                 fingers.add(pointerId)
             }
             Action.MOVE -> {
-                if (!tracking) return enabled || lockActive
+                if (!tracking) return enabled || lockActive || buttonHoldActive
             }
             Action.POINTER_UP -> {
-                if (!tracking) return enabled || lockActive
+                if (!tracking) return enabled || lockActive || buttonHoldActive
                 fingers.remove(pointerId)
                 if (pointerId == activePointerId) {
-                    if (!lockActive) releaseHold()
-                    releasedEarly = true
+                    if (lockActive || buttonHoldActive) {
+                        if (fingers.isNotEmpty()) {
+                            activePointerId = fingers.first()
+                        } else {
+                            resetTracking()
+                        }
+                    } else {
+                        releaseHold()
+                        releasedEarly = true
+                        if (fingers.isEmpty()) resetTracking()
+                    }
+                } else if (fingers.isEmpty()) {
+                    resetTracking()
                 }
-                if (fingers.isEmpty()) resetTracking()
             }
             Action.UP, Action.CANCEL -> {
                 resetTracking()
@@ -133,6 +166,7 @@ class TouchHoldLeftClick(
     /** Safe release (menu opened, focus lost, paused, session ended). Touch-hold [enabled] stays as it is. */
     fun abort() {
         resetTracking()
+        buttonHoldActive = false
         if (lockActive) {
             lockActive = false
             lockRelease()
