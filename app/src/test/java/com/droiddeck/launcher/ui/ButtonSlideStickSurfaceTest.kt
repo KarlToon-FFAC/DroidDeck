@@ -71,8 +71,62 @@ class ButtonSlideStickSurfaceTest {
     // R1 button: centre at (150, 150) on a 1000x600 surface.
     private val r1 = InputSurfaceElement(InputControl.RB, .1f, .15f, .1f, .2f, name = "R1")
 
-    @Test fun slidingOnALeftStickButtonDrivesTheLeftStickAndKeepsTheButtonHeldOutsideItsBounds() {
+    @Test fun defaultOnReleaseModeDefersStickUntilLiftAndReleasesButtonAfterLead() {
         show(r1.copy(slideStick = SlideStickTarget.LEFT), b)
+        touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
+        assertTrue(state().isDown(PadState.RB))
+        assertEquals(0f, state().leftX, 0f)
+        // Slide far right, well outside the button: stick stays centered while sliding.
+        touch(MotionEvent.ACTION_MOVE, 1 to (800f to 150f))
+        assertTrue(state().isDown(PadState.RB))
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(0f, state().leftY, 0f)
+        assertEquals(0f, state().rightX, 0f)
+        // Slide onto button B: R1 stays held and B is not pressed.
+        touch(MotionEvent.ACTION_MOVE, 1 to (800f to 390f))
+        assertTrue(state().isDown(PadState.RB))
+        assertFalse(state().isDown(PadState.B))
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(0f, state().leftY, 0f)
+        touch(MotionEvent.ACTION_MOVE, 1 to (150f to 30f))
+        assertEquals(0f, state().leftY, 0f)
+
+        // Lifting sends the final stick direction first, keeping the button pressed for the lead window.
+        touch(MotionEvent.ACTION_UP, 1 to (150f to 30f))
+        assertTrue("stick direction is sent immediately on lift", state().leftY < -0.3f)
+        assertTrue("button stays held during release lead window", state().isDown(PadState.RB))
+
+        idle(SLIDE_STICK_RELEASE_LEAD_MS)
+        assertFalse("button releases after lead window", state().isDown(PadState.RB))
+        assertTrue("stick direction is held briefly after button release", state().leftY < -0.3f)
+
+        idle(80)
+        assertEquals(0f, state().leftY, 0f)
+    }
+
+    @Test fun onReleaseModeSlidingBackToCenterCancelsWithoutSendingStick() {
+        show(r1.copy(slideStick = SlideStickTarget.LEFT), b)
+        touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
+        assertTrue(state().isDown(PadState.RB))
+        touch(MotionEvent.ACTION_MOVE, 1 to (800f to 150f))
+        assertEquals(0f, state().leftX, 0f)
+        touch(MotionEvent.ACTION_MOVE, 1 to (150f to 150f))
+        touch(MotionEvent.ACTION_UP, 1 to (150f to 150f))
+        assertFalse("button releases immediately on cancel inside deadzone", state().isDown(PadState.RB))
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(0f, state().leftY, 0f)
+        idle(120)
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(0f, state().leftY, 0f)
+    }
+
+    @Test fun whileSlidingModeDrivesStickContinuouslyAndReleasesButtonImmediatelyOnLift() {
+        val action = InputAction.SlideStick(
+            target = SlideStickTarget.LEFT,
+            trigger = SlideStickTrigger.WHILE_SLIDING,
+        )
+        router.setProfile(InputProfile("slide-while", elements = mapOf(InputRole.PRIMARY to mapOf(r1.id to action))))
+        show(r1, b)
         touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
         assertTrue(state().isDown(PadState.RB))
         assertEquals(0f, state().leftX, 0f)
@@ -102,9 +156,13 @@ class ButtonSlideStickSurfaceTest {
         touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
         touch(MotionEvent.ACTION_MOVE, 1 to (150f to 400f))
         assertTrue(state().isDown(PadState.RB))
-        assertEquals(1f, state().rightY, 1e-4f)
+        assertEquals(0f, state().rightY, 0f)
         assertEquals(0f, state().leftY, 0f)
         touch(MotionEvent.ACTION_UP, 1 to (150f to 400f))
+        assertTrue(state().isDown(PadState.RB))
+        assertEquals(1f, state().rightY, 1e-4f)
+        assertEquals(0f, state().leftY, 0f)
+        idle(SLIDE_STICK_RELEASE_LEAD_MS)
         assertFalse(state().isDown(PadState.RB))
         assertEquals(1f, state().rightY, 1e-4f)
         idle(80)
@@ -130,16 +188,18 @@ class ButtonSlideStickSurfaceTest {
         touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
         touch(MotionEvent.ACTION_MOVE, 1 to (150f to 400f))
         touch(MotionEvent.ACTION_UP, 1 to (150f to 400f))
-        idle(30)
+        idle(SLIDE_STICK_RELEASE_LEAD_MS + 20)
         touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
         assertTrue(state().isDown(PadState.RB))
         assertEquals(0f, state().leftY, 0f)
         touch(MotionEvent.ACTION_MOVE, 1 to (150f to 20f))
         idle(100)
         assertTrue(state().isDown(PadState.RB))
-        assertTrue(state().leftY < -0.3f)
+        assertEquals(0f, state().leftY, 0f)
         touch(MotionEvent.ACTION_UP, 1 to (150f to 20f))
-        idle(80)
+        assertTrue(state().leftY < -0.3f)
+        idle(SLIDE_STICK_RELEASE_LEAD_MS + 80)
+        assertFalse(state().isDown(PadState.RB))
         assertEquals(0f, state().leftY, 0f)
     }
 
@@ -155,9 +215,11 @@ class ButtonSlideStickSurfaceTest {
         touch(MotionEvent.ACTION_MOVE, 1 to (150f to 400f))
         touch(MotionEvent.ACTION_UP, 1 to (150f to 400f))
         assertTrue(state().leftY > 0.3f)
+        assertTrue(state().isDown(PadState.RB))
         view.releaseAll()
         assertEquals(0f, state().leftY, 0f)
-        idle(100)
+        assertFalse(state().isDown(PadState.RB))
+        idle(120)
         assertEquals(0f, state().leftY, 0f)
         assertFalse(state().isDown(PadState.RB))
     }
@@ -206,13 +268,14 @@ class ButtonSlideStickSurfaceTest {
         }
     }
 
-    @Test fun slideStickActionWithNativeHoldHonoursCustomDeadZoneRadiusAndHoldMs() {
+    @Test fun slideStickActionWithNativeHoldHonoursCustomDeadZoneRadiusAndHoldMsWhileSliding() {
         val action = InputAction.SlideStick(
             target = SlideStickTarget.RIGHT,
             holdAction = SlideStickHoldAction.Native(InputControl.LB),
             releaseHoldMs = 150,
             deadZonePercent = 30,
             radiusScale = 1.5f,
+            trigger = SlideStickTrigger.WHILE_SLIDING,
         )
         router.setProfile(InputProfile("slide-native", elements = mapOf(InputRole.PRIMARY to mapOf(r1.id to action))))
         show(r1, b)
@@ -250,6 +313,45 @@ class ButtonSlideStickSurfaceTest {
         assertEquals(0f, state().rightY, 0f)
     }
 
+    @Test fun slideStickActionOnReleaseHonoursCustomDeadZoneRadiusAndHoldMs() {
+        val action = InputAction.SlideStick(
+            target = SlideStickTarget.RIGHT,
+            holdAction = SlideStickHoldAction.Native(InputControl.LB),
+            releaseHoldMs = 150,
+            deadZonePercent = 30,
+            radiusScale = 1.5f,
+            trigger = SlideStickTrigger.ON_RELEASE,
+        )
+        router.setProfile(InputProfile("slide-native-release", elements = mapOf(InputRole.PRIMARY to mapOf(r1.id to action))))
+        show(r1, b)
+        val density = context.resources.displayMetrics.density
+        val baseRadius = slideStickRadius(100f, density)
+        val radius = baseRadius * action.radiusScale
+
+        // Release inside custom 30% deadzone cancels cleanly.
+        touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
+        assertTrue(state().isDown(PadState.LB))
+        touch(MotionEvent.ACTION_MOVE, 1 to (150f + radius * 0.25f to 150f))
+        touch(MotionEvent.ACTION_UP, 1 to (150f + radius * 0.25f to 150f))
+        assertFalse(state().isDown(PadState.LB))
+        assertEquals(0f, state().rightX, 0f)
+
+        // Release outside deadzone defers stick until lift, then holds button for lead, then holds stick for 150ms.
+        touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
+        touch(MotionEvent.ACTION_MOVE, 1 to (150f + baseRadius to 150f))
+        assertEquals(0f, state().rightX, 0f)
+        touch(MotionEvent.ACTION_UP, 1 to (150f + baseRadius to 150f))
+        val expected = (baseRadius - radius * 0.30f) / (radius - radius * 0.30f)
+        assertEquals(expected, state().rightX, 1e-3f)
+        assertTrue(state().isDown(PadState.LB))
+        idle(SLIDE_STICK_RELEASE_LEAD_MS)
+        assertFalse(state().isDown(PadState.LB))
+        idle(100)
+        assertEquals(expected, state().rightX, 1e-3f)
+        idle(60)
+        assertEquals(0f, state().rightX, 0f)
+    }
+
     @Test fun slideStickActionWithKeysDispatchesKeysHonoursZeroHoldAndKeepsHeldOutsideBounds() {
         val action = InputAction.SlideStick(
             target = SlideStickTarget.LEFT,
@@ -257,6 +359,7 @@ class ButtonSlideStickSurfaceTest {
             releaseHoldMs = 0,
             deadZonePercent = 20,
             radiusScale = 1.2f,
+            trigger = SlideStickTrigger.WHILE_SLIDING,
         )
         router.setProfile(InputProfile("slide-keys", elements = mapOf(InputRole.PRIMARY to mapOf(r1.id to action))))
         show(r1, b)
@@ -284,6 +387,32 @@ class ButtonSlideStickSurfaceTest {
         assertEquals(0f, state().leftY, 0f)
     }
 
+    @Test fun slideStickActionWithKeysOnReleaseSendsStickBeforeReleasingKeys() {
+        val action = InputAction.SlideStick(
+            target = SlideStickTarget.LEFT,
+            holdAction = SlideStickHoldAction.Keys(listOf(29, 42)),
+            releaseHoldMs = 0,
+        )
+        router.setProfile(InputProfile("slide-keys-release", elements = mapOf(InputRole.PRIMARY to mapOf(r1.id to action))))
+        show(r1, b)
+
+        touch(MotionEvent.ACTION_DOWN, 1 to (150f to 150f))
+        assertEquals(listOf("key 29 true", "key 42 true"), events)
+
+        touch(MotionEvent.ACTION_MOVE, 1 to (800f to 390f))
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(listOf("key 29 true", "key 42 true"), events)
+
+        touch(MotionEvent.ACTION_UP, 1 to (800f to 390f))
+        assertTrue(state().leftX > 0.5f)
+        assertEquals(listOf("key 29 true", "key 42 true"), events)
+
+        idle(SLIDE_STICK_RELEASE_LEAD_MS)
+        assertEquals(listOf("key 29 true", "key 42 true", "key 42 false", "key 29 false"), events)
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(0f, state().leftY, 0f)
+    }
+
     @Test fun slideStickActionWithNoneDrivesOnlyTheStickWithoutButtonOutput() {
         val action = InputAction.SlideStick(
             target = SlideStickTarget.LEFT,
@@ -300,11 +429,14 @@ class ButtonSlideStickSurfaceTest {
         touch(MotionEvent.ACTION_MOVE, 1 to (800f to 390f))
         assertTrue(events.isEmpty())
         assertFalse(state().isDown(PadState.B))
-        assertTrue(state().leftX > 0.5f)
-        assertTrue(state().leftY > 0.1f)
+        assertEquals(0f, state().leftX, 0f)
+        assertEquals(0f, state().leftY, 0f)
 
         touch(MotionEvent.ACTION_UP, 1 to (800f to 390f))
         assertTrue(events.isEmpty())
+        assertTrue(state().leftX > 0.5f)
+        assertTrue(state().leftY > 0.1f)
+        idle(SLIDE_STICK_RELEASE_LEAD_MS)
         assertTrue(state().leftX > 0.5f)
         idle(50)
         assertEquals(0f, state().leftX, 0f)

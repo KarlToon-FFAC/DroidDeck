@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputRole
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputSurfaceElement
@@ -77,6 +78,7 @@ class InputSurfaceView(
 
     val shownElements: List<InputSurfaceElement> get() = customLayout
     var onTouchMiss: ((MotionEvent) -> Unit)? = null
+    var hapticStrength: Int = if (haptics) ControllerPrefs.DEFAULT_ON_SCREEN_HAPTICS else 0
     private var forwardedPointers = 0
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -394,7 +396,10 @@ class InputSurfaceView(
         return y
     }
 
-    private fun feedback(view: View, type: Int) { if (haptics) view.performHapticFeedback(type) }
+    private fun feedback(view: View, type: Int) {
+        val strength = hapticStrength
+        if (strength > 0) ControllerHaptics.keyTick(view.context, strength, strong = type == HapticFeedbackConstants.LONG_PRESS)
+    }
 
     private abstract class Surface(context: Context) : View(context) {
         var tint: Int? = null
@@ -493,7 +498,7 @@ class InputSurfaceView(
         }
         private val slide by lazy(LazyThreadSafetyMode.NONE) {
             ButtonSlideStick(slideScheduler,
-                pressButton = { if (!down) { pointers.add(SLIDE_HOLD); set(true) } },
+                pressButton = { pointers.add(SLIDE_HOLD); set(true) },
                 releaseButton = { cancelled -> pointers.remove(SLIDE_HOLD); set(pointers.isNotEmpty(), cancelled) },
                 stick = { x, y -> activeSlideStick?.let { source?.slideStick(it.target, x, y) } })
         }
@@ -545,14 +550,23 @@ class InputSurfaceView(
             val cfg = activeSlideStick ?: return
             if (pointer < 0 || slide.active) return
             val radius = slideStickRadius(min(width, height).toFloat(), density) * cfg.radiusScale
-            slide.down(pointer, x, y, radius, deadZone = cfg.deadZonePercent / 100f, holdMs = cfg.releaseHoldMs.toLong())
+            slide.down(
+                pointer, x, y, radius,
+                deadZone = cfg.deadZonePercent / 100f,
+                holdMs = cfg.releaseHoldMs.toLong(),
+                trigger = cfg.trigger,
+            )
             slideFingerX = x; slideFingerY = y
             customCanvas?.invalidate()
         }
 
         fun slideMove(pointer: Int, x: Float, y: Float) {
             if (!slideStick || !slide.active || pointer != slide.pointer) return
+            val wasOutside = slide.outsideDeadZone
             slide.move(pointer, x, y)
+            if (!wasOutside && slide.outsideDeadZone && hapticStrength > 0) {
+                ControllerHaptics.keyTick(context, (hapticStrength * 0.7f).toInt().coerceAtLeast(1))
+            }
             slideFingerX = x; slideFingerY = y
             customCanvas?.invalidate()
         }
@@ -566,6 +580,7 @@ class InputSurfaceView(
         private fun slideCancel() {
             if (!slideStick) return
             slide.cancel()
+            if (pointers.remove(SLIDE_HOLD)) set(pointers.isNotEmpty(), cancelled = true)
             customCanvas?.invalidate()
         }
 
@@ -587,9 +602,10 @@ class InputSurfaceView(
             var dy = slideFingerY - slide.originY
             val length = hypot(dx, dy)
             if (length > r) { dx *= r / length; dy *= r / length }
-            slideRing.color = ACCENT
+            val indicatorColor = if (slide.outsideDeadZone) ACCENT else TEXT_DIM
+            slideRing.color = indicatorColor
             canvas.drawLine(ox, oy, ox + dx, oy + dy, slideRing)
-            slideDot.color = ACCENT
+            slideDot.color = indicatorColor
             canvas.drawCircle(ox + dx, oy + dy, 10f * density, slideDot)
         }
         private val touchHoldListener: () -> Unit = { if (source?.action is InputAction.TouchHoldLeft) postInvalidate() }
@@ -1132,7 +1148,7 @@ class InputSurfaceView(
                 minWidth = dp(context, 44)
                 layoutParams = LinearLayout.LayoutParams(if (wide) LinearLayout.LayoutParams.WRAP_CONTENT else dp(context, 44), dp(context, 44))
                 setOnClickListener {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    ControllerHaptics.keyTick(context, ControllerPrefs.onScreenHaptics(context))
                     onClick()
                 }
             }

@@ -14,8 +14,19 @@ enum class SlideStickTarget(val key: String) {
     }
 }
 
+enum class SlideStickTrigger(val key: String) {
+    ON_RELEASE("on-release"),
+    WHILE_SLIDING("while-sliding");
+
+    companion object {
+        fun fromKey(key: String?): SlideStickTrigger =
+            entries.firstOrNull { it.key == key } ?: ON_RELEASE
+    }
+}
+
 /** Most radial menus pick the highlighted entry when the button that opened them is released. */
 internal const val SLIDE_STICK_RELEASE_HOLD_MS = 60L
+internal const val SLIDE_STICK_RELEASE_LEAD_MS = 35L
 internal const val SLIDE_STICK_DEAD_ZONE = 0.11f
 
 /**
@@ -42,8 +53,9 @@ interface SlideStickScheduler {
 
 /**
  * State machine for a button with "slide controls stick". The button action is pressed on touch down and stays
- * pressed wherever the finger slides. On lift the button is released first and a deflected stick keeps its
- * direction for [holdMs] before it is centred, so a radial menu reads the direction when its button goes up.
+ * pressed wherever the finger slides. In [SlideStickTrigger.ON_RELEASE] mode, stick output is deferred until
+ * lift (with [releaseLeadMs] before releasing the button so radial menus read the direction), then centred after
+ * [holdMs]. In [SlideStickTrigger.WHILE_SLIDING] mode, stick output follows the finger continuously.
  */
 class ButtonSlideStick(
     private val scheduler: SlideStickScheduler,
@@ -51,6 +63,7 @@ class ButtonSlideStick(
     private val releaseButton: (cancelled: Boolean) -> Unit,
     private val stick: (Float, Float) -> Unit,
     private val holdMs: Long = SLIDE_STICK_RELEASE_HOLD_MS,
+    private val releaseLeadMs: Long = SLIDE_STICK_RELEASE_LEAD_MS,
 ) {
     var active = false
         private set
@@ -68,9 +81,12 @@ class ButtonSlideStick(
         private set
     private var activeDeadZone = SLIDE_STICK_DEAD_ZONE
     private var activeHoldMs = holdMs
+    private var activeTrigger = SlideStickTrigger.ON_RELEASE
+    private var pendingReleaseButton = false
     private var pending: Any? = null
 
     val holdingAfterRelease get() = pending != null
+    val outsideDeadZone get() = active && (x != 0f || y != 0f)
     /** Stick deflection shown by the indicator; zero once the finger is up. */
     val visualX get() = if (active) x else 0f
     val visualY get() = if (active) y else 0f
@@ -82,11 +98,10 @@ class ButtonSlideStick(
         radius: Float,
         deadZone: Float = SLIDE_STICK_DEAD_ZONE,
         holdMs: Long = this.holdMs,
+        trigger: SlideStickTrigger = SlideStickTrigger.ON_RELEASE,
     ) {
-        // A new press takes over: drop the pending centring and start from the centre.
-        dropPending(centre = true)
+        dropPending(centre = true, finishRelease = true)
         if (active) {
-            // Another finger was still holding the button; restart from this finger.
             active = false
             releaseButton(false)
         }
@@ -96,6 +111,7 @@ class ButtonSlideStick(
         this.radius = radius
         activeDeadZone = deadZone
         activeHoldMs = holdMs
+        activeTrigger = trigger
         x = 0f; y = 0f
         pressButton()
         stick(0f, 0f)
@@ -106,47 +122,92 @@ class ButtonSlideStick(
         val (nx, ny) = slideStickVector(px - originX, py - originY, radius, activeDeadZone)
         if (nx == x && ny == y) return
         x = nx; y = ny
-        stick(nx, ny)
+        if (activeTrigger == SlideStickTrigger.WHILE_SLIDING) stick(nx, ny)
     }
 
     fun up(pointer: Int) {
         if (!active || pointer != this.pointer) return
         active = false
         this.pointer = -1
-        releaseButton(false)
+        if (activeTrigger == SlideStickTrigger.WHILE_SLIDING) {
+            releaseButton(false)
+            if (x == 0f && y == 0f) {
+                stick(0f, 0f)
+                return
+            }
+            if (activeHoldMs <= 0L) {
+                x = 0f; y = 0f
+                stick(0f, 0f)
+                return
+            }
+            pending = scheduler.postDelayed(activeHoldMs) {
+                pending = null
+                x = 0f; y = 0f
+                stick(0f, 0f)
+            }
+            return
+        }
         if (x == 0f && y == 0f) {
+            releaseButton(false)
             stick(0f, 0f)
             return
         }
-        if (activeHoldMs <= 0L) {
-            x = 0f; y = 0f
-            stick(0f, 0f)
+        stick(x, y)
+        if (releaseLeadMs <= 0L) {
+            releaseButton(false)
+            if (activeHoldMs <= 0L) {
+                x = 0f; y = 0f
+                stick(0f, 0f)
+            } else {
+                pending = scheduler.postDelayed(activeHoldMs) {
+                    pending = null
+                    x = 0f; y = 0f
+                    stick(0f, 0f)
+                }
+            }
             return
         }
-        pending = scheduler.postDelayed(activeHoldMs) {
+        pendingReleaseButton = true
+        pending = scheduler.postDelayed(releaseLeadMs) {
             pending = null
-            x = 0f; y = 0f
-            stick(0f, 0f)
+            pendingReleaseButton = false
+            releaseButton(false)
+            if (activeHoldMs <= 0L) {
+                x = 0f; y = 0f
+                stick(0f, 0f)
+            } else {
+                pending = scheduler.postDelayed(activeHoldMs) {
+                    pending = null
+                    x = 0f; y = 0f
+                    stick(0f, 0f)
+                }
+            }
         }
     }
 
     /** Cancel, menu, pause, releaseInputs or destroy: release the button and centre the stick right away. */
     fun cancel() {
         val wasPending = pending != null
-        dropPending(centre = false)
-        if (active) {
+        val hadPendingRelease = pendingReleaseButton
+        dropPending(centre = false, finishRelease = false)
+        if (active || hadPendingRelease) {
             active = false
             pointer = -1
+            pendingReleaseButton = false
             releaseButton(true)
         }
         if (wasPending || x != 0f || y != 0f) stick(0f, 0f)
         x = 0f; y = 0f
     }
 
-    private fun dropPending(centre: Boolean) {
+    private fun dropPending(centre: Boolean, finishRelease: Boolean) {
         val token = pending ?: return
         pending = null
         scheduler.cancel(token)
+        if (pendingReleaseButton) {
+            pendingReleaseButton = false
+            if (finishRelease) releaseButton(false)
+        }
         if (centre) {
             x = 0f; y = 0f
             stick(0f, 0f)

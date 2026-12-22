@@ -339,6 +339,7 @@ class SecondScreenPresentation(
         val layout = panelLayout(currentMode)
         controls.updateCustomLayout(layout?.elements.orEmpty())
         controls.updateStyle(layout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle())
+        controls.hapticStrength = ControllerPrefs.onScreenHaptics(context)
     }
 
     fun showKeyboard(): Boolean {
@@ -389,6 +390,7 @@ class SecondScreenPresentation(
                 val controls = InputSurfaceView(context, pad, layout?.elements.orEmpty(),
                     surfaceStyle = layout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle())
                 controls.alpha = ControllerPrefs.onScreenOpacity(context) / 100f
+                controls.hapticStrength = ControllerPrefs.onScreenHaptics(context)
                 controlsView = controls
                 root.addView(controls, weightParams())
                 attachKeyboard()

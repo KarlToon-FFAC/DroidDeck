@@ -1437,6 +1437,8 @@
     <string name="ctrl_color">颜色</string>
     <string name="ctrl_custom">自定义</string>
     <string name="ctrl_opacity">不透明度</string>
+    <string name="ctrl_on_screen_haptics">按键震动触感</string>
+    <string name="ctrl_on_screen_haptics_hint">按下屏幕虚拟按键时的清脆手机按键触感（0% 为关闭）</string>
     <string name="ctrl_percent">%1$d%%</string>
     <string name="ctrl_size">按钮大小</string>
     <string name="ctrl_adaptive">自适应摇杆</string>

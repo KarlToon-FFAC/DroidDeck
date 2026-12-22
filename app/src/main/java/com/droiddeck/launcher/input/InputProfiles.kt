@@ -153,6 +153,7 @@ object InputProfiles {
                 put("deadZonePercent", action.deadZonePercent)
                 put("radiusScale", action.radiusScale.toDouble())
                 put("showIndicator", action.showIndicator)
+                put("trigger", action.trigger.key)
             }
         }
     }
@@ -203,6 +204,7 @@ object InputProfiles {
                     deadZonePercent = json.optInt("deadZonePercent", 11),
                     radiusScale = json.optDouble("radiusScale", 1.0).toFloat(),
                     showIndicator = json.optBoolean("showIndicator", true),
+                    trigger = SlideStickTrigger.fromKey(json.optString("trigger", "")),
                 )
             }
             else -> null

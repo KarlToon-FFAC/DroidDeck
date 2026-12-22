@@ -1709,6 +1709,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val inputChanged = {
                     controllerSettings = ControllerPrefs.read(this@SessionActivity)
                     applyOnScreenOpacity()
+                    applyOnScreenHaptics()
                     oscMode = SessionPrefs.oscMode(this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM)
                     padBridge?.setStickDeadZone(stickDeadZone())
                     joyConVr?.refresh()
@@ -2069,6 +2070,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         controllerSettings = ControllerPrefs.read(this@SessionActivity)
         applyOnScreenOpacity()
     }
+    private val menuOnControllerHaptics: (Int) -> Unit = { percent ->
+        ControllerPrefs.setOnScreenHaptics(this@SessionActivity, percent)
+        controllerSettings = ControllerPrefs.read(this@SessionActivity)
+        applyOnScreenHaptics(percent)
+        com.droiddeck.launcher.ui.ControllerHaptics.previewKeyTick(this@SessionActivity, percent)
+    }
     private val menuOnPadType: (String) -> Unit = { id ->
         SessionPrefs.setSteamController(this@SessionActivity, id)
         com.droiddeck.launcher.session.SteamDeckPad.showPad(SessionPrefs.padType(id))
@@ -2288,6 +2295,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onAirTriggerLed = menuOnAirTriggerLed,
             onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
             onControllerOpacity = menuOnControllerOpacity,
+            onControllerHaptics = menuOnControllerHaptics,
             onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,
             onQam = if (SessionState.mode == SessionService.MODE_STEAM) ({ triggerSteamQam() }) else null,
@@ -2744,12 +2752,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         steamTouchControls?.let { it.alpha = if (it.isEditing) 1f else alpha }
     }
 
+    private fun applyOnScreenHaptics(strength: Int = ControllerPrefs.onScreenHaptics(this)) {
+        val clamped = strength.coerceIn(ControllerPrefs.onScreenHapticsRange)
+        onScreenControls?.updateHaptics(clamped)
+        bottomInputControls?.updateHaptics(clamped)
+        unfoldedPanel?.updateHaptics(clamped)
+        unfoldedDeckSurface?.hapticStrength = clamped
+        swappedInputSurface?.hapticStrength = clamped
+        secondScreenPresentation?.controlsView?.hapticStrength = clamped
+    }
+
     private fun updateControllerPrefs(change: () -> Unit) {
         change()
         controllerSettings = ControllerPrefs.read(this)
         onScreenControls?.reload()
         bottomInputControls?.reload()
         unfoldedPanel?.reload()
+        applyOnScreenHaptics()
     }
 
     private fun performBackAction(double: Boolean) {
@@ -6000,6 +6019,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         panel.visibility = View.GONE
         unfoldedDeckSurface = com.droiddeck.launcher.ui.InputSurfaceView(this, padBridge, layout.elements, InputRole.PRIMARY, layout.style, haptics = true).also {
             it.tag = layout
+            it.hapticStrength = ControllerPrefs.onScreenHaptics(this)
             column.addView(it, column.indexOfChild(panel) + 1, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
     }
@@ -7898,6 +7918,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
         applyOnScreenOpacity()
+        applyOnScreenHaptics()
         resumed = true
         boostGpuClock(panelOverGame)
         updateKeyboardRoute()
@@ -8508,6 +8529,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                                 factory = { context -> com.droiddeck.launcher.ui.InputSurfaceView(context, padBridge, profileLayout?.elements.orEmpty(),
                                     surfaceStyle = profileLayout?.style ?: com.droiddeck.launcher.input.InputSurfaceStyle()).also {
                                     it.alpha = onScreenOpacityAlpha()
+                                    it.hapticStrength = ControllerPrefs.onScreenHaptics(context)
                                     swappedInputSurface = it
                                 } },
                                 modifier = Modifier.fillMaxWidth().weight(1f),

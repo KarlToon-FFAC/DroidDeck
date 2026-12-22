@@ -8,11 +8,11 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import com.droiddeck.launcher.ui.ControllerHaptics
 import com.droiddeck.launcher.ui.InputSurfaceView
 
 class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayout.Dock? = null) : FrameLayout(context) {
@@ -38,9 +38,14 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
         set(value) { surface.onTouchMiss = value }
 
     init {
+        surface.hapticStrength = ControllerPrefs.onScreenHaptics(context)
         addView(surface, LayoutParams(-1, -1))
         val size = (QUICK_HIT_DP * 2 * resources.displayMetrics.density).toInt()
         addView(quickToggle, LayoutParams(size, size, Gravity.START or Gravity.BOTTOM))
+    }
+
+    fun updateHaptics(strength: Int) {
+        surface.hapticStrength = strength.coerceIn(ControllerPrefs.onScreenHapticsRange)
     }
 
     fun updateLayout(value: SavedInputLayout?) {
@@ -99,6 +104,7 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
         val style = layout?.style ?: InputSurfaceStyle()
         val artwork = PadKit.forOverlay(context, layout)
         surface.updateStyle(style, artwork)
+        surface.hapticStrength = ControllerPrefs.onScreenHaptics(context)
         quickToggle.tint = style.tint.takeUnless { artwork != null }
         quickToggle.alpha = style.opacity / 100f
         quickToggle.invalidate()
@@ -173,7 +179,7 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
                 MotionEvent.ACTION_CANCEL -> armed = false
                 MotionEvent.ACTION_UP -> {
                     if (armed && event.x in 0f..width.toFloat() && event.y in 0f..height.toFloat()) {
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        ControllerHaptics.keyTick(context, ControllerPrefs.onScreenHaptics(context))
                         setQuickHidden(!isQuickHidden)
                     }
                     armed = false
