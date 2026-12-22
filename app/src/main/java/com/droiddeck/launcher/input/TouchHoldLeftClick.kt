@@ -11,11 +11,62 @@ fun resolveTouchHoldMoveMode(
     programLocksPointer: Boolean,
     touchUsesPad: Boolean,
 ): PointerMoveMode = when {
-    pointerLocked || programLocksPointer -> PointerMoveMode.LOCKED_DELTA
     dragMode == TouchHoldDragMode.DIRECT -> PointerMoveMode.DIRECT_ABSOLUTE
+    pointerLocked || programLocksPointer -> PointerMoveMode.LOCKED_DELTA
     dragMode == TouchHoldDragMode.RELATIVE -> PointerMoveMode.RELATIVE_ABSOLUTE
     touchUsesPad -> PointerMoveMode.RELATIVE_ABSOLUTE
     else -> PointerMoveMode.DIRECT_ABSOLUTE
+}
+
+fun touchHoldNeedsRelativeMouse(
+    active: Boolean,
+    dragMode: TouchHoldDragMode,
+    touchUsesPad: Boolean,
+): Boolean = active && when (dragMode) {
+    TouchHoldDragMode.DIRECT -> false
+    TouchHoldDragMode.RELATIVE -> true
+    TouchHoldDragMode.AUTO -> touchUsesPad
+}
+
+class SyntheticTouchHold(
+    private val sendDown: (x: Float, y: Float) -> Unit,
+    private val sendMove: (x: Float, y: Float) -> Unit,
+    private val sendUp: (x: Float, y: Float) -> Unit,
+) {
+    var down: Boolean = false
+        private set
+    var lastX: Float = 0f
+        private set
+    var lastY: Float = 0f
+        private set
+
+    fun pressOrMove(x: Float, y: Float) {
+        lastX = x
+        lastY = y
+        if (!down) {
+            down = true
+            sendDown(x, y)
+        } else {
+            sendMove(x, y)
+        }
+    }
+
+    fun moveIfDown(x: Float, y: Float) {
+        if (!down) return
+        lastX = x
+        lastY = y
+        sendMove(x, y)
+    }
+
+    fun release() {
+        if (!down) return
+        down = false
+        sendUp(lastX, lastY)
+    }
+
+    fun markCancelled() {
+        down = false
+    }
 }
 
 fun shouldMoveCursor(
