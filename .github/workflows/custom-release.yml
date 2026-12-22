@@ -204,18 +204,28 @@ jobs:
         run: |
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
+          python3 tools/powervr/fetch.py
           python3 tools/release/check_session_assets.py "$apk"
           python3 tools/release/check_android_libraries.py "$apk" \
             --readelf "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           git diff --exit-code -- app/src/main/rust/stores/Cargo.lock
           python3 - "$BASE_APK" "$apk" <<'PY'
           import sys, zipfile
+          def is_jar_sig(name: str) -> bool:
+              if not name.startswith("META-INF/"):
+                  return False
+              rest = name[len("META-INF/"):]
+              if "/" in rest:
+                  return False
+              return rest == "MANIFEST.MF" or rest.endswith((".SF", ".RSA", ".DSA", ".EC"))
           with zipfile.ZipFile(sys.argv[1]) as z1, zipfile.ZipFile(sys.argv[2]) as z2:
-              missing = sorted(set(z1.namelist()) - set(z2.namelist()))
+              s1 = {n for n in z1.namelist() if not is_jar_sig(n)}
+              s2 = {n for n in z2.namelist() if not is_jar_sig(n)}
+              missing = sorted(s1 - s2)
           if missing:
               print("Missing entries compared to base APK:", missing, file=sys.stderr)
               sys.exit(1)
-          print("Zip entry parity OK (0 missing entries vs base APK)")
+          print("Zip entry parity OK (0 missing non-signature entries vs base APK)")
           PY
 
       - name: Align, sign, and verify APK
@@ -226,7 +236,7 @@ jobs:
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
           out_apk="/tmp/release-out/DroidDeck-${TAG}.apk"
-          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -1)
+          build_tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
           "$build_tools/zipalign" -p -f 4 "$apk" "${out_apk}.aligned"
           "$build_tools/apksigner" sign \
             --ks keystore/testkey.p12 --ks-type PKCS12 --ks-pass pass:android \
@@ -242,8 +252,8 @@ jobs:
             "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"; do
             grep -qF "$scheme" /tmp/sig.txt || { echo "::error::Missing expected signature line: $scheme"; exit 1; }
           done
-          badging=$("$build_tools/aapt" dump badging "$out_apk" | head -n 3)
-          echo "$badging"
+          badging=$("$build_tools/aapt2" dump badging "$out_apk")
+          printf '%s\n' "$badging" | awk 'NR<=3'
           grep -qF "versionCode='${VERSION_CODE}'" <<<"$badging"
           grep -qF "versionName='${TAG}'" <<<"$badging"
 
