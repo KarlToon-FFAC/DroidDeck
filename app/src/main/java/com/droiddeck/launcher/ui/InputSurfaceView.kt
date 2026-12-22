@@ -180,12 +180,19 @@ class InputSurfaceView(
         view.invalidate()
     }
 
+    private fun updateClipChildren() {
+        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE } && elementSources.none { it.action is InputAction.SlideStick }
+    }
+
     fun updateCustomLayout(requested: List<InputSurfaceElement>) {
         requestedLayout = requested
         val layout = surfaceStyle.shown(requested)
         val sameElements = customLayout.map { it.copy(x = 0f, y = 0f, width = 1f, height = 1f) } == layout.map { it.copy(x = 0f, y = 0f, width = 1f, height = 1f) }
         customLayout = layout
-        if (sameElements) customCanvas?.requestLayout() else {
+        if (sameElements) {
+            updateClipChildren()
+            customCanvas?.requestLayout()
+        } else {
             elementSources.forEach { it.close() }; elementSources.clear()
             owners.clear(); content.removeAllViews(); renderCustom(pad)
         }
@@ -267,7 +274,7 @@ class InputSurfaceView(
                 else -> HoldButton(context, element, source)
             }.apply { tag = element; contentDescription = element.name; styleElement(this); source?.onStateChanged = { postInvalidate() } })
         }
-        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE } && elementSources.none { it.action is InputAction.SlideStick }
+        updateClipChildren()
         content.addView(canvas, FrameLayout.LayoutParams(-1, -1))
         customCanvas = canvas
     }

@@ -314,4 +314,136 @@ class TouchHoldLeftClickTest {
         assertEquals(listOf(holdDrag to true, holdDrag to false), triggers)
         assertTrue(events.isEmpty())
     }
+
+    @Test fun buttonHoldActiveTracksScreenTouchWithoutPressOrReleaseAndResetsOnRelease() {
+        val cfg = InputAction.TouchHoldLeft(trigger = TouchHoldTrigger.HOLD_DRAG, sensitivity = 1.5f)
+        assertTrue(hold.setButtonHoldActive(true, cfg))
+        assertFalse(hold.setButtonHoldActive(true, cfg))
+        assertTrue(hold.buttonHoldActive)
+        assertEquals(cfg, hold.config)
+        assertTrue(events.isEmpty())
+
+        assertTrue(feed(Action.DOWN, 4))
+        assertTrue(hold.tracking)
+        assertFalse(hold.holding)
+        assertEquals(4, hold.activePointerId)
+        assertTrue(feed(Action.MOVE, 4))
+        assertTrue(events.isEmpty())
+
+        assertTrue(hold.setButtonHoldActive(false))
+        assertFalse(hold.buttonHoldActive)
+        assertFalse(hold.tracking)
+        assertEquals(-1, hold.activePointerId)
+        assertFalse(feed(Action.DOWN, 5))
+        assertTrue(events.isEmpty())
+
+        assertTrue(hold.setButtonHoldActive(true, cfg))
+        assertTrue(feed(Action.DOWN, 6))
+        hold.abort()
+        assertFalse(hold.buttonHoldActive)
+        assertFalse(hold.tracking)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun toggleLockHandsOverActivePointerToRemainingFingerOnPrimaryPointerUp() {
+        val lockEvents = mutableListOf<String>()
+        val locked = TouchHoldLeftClick(
+            press = { lockEvents += "down" },
+            release = { lockEvents += "up" },
+            lockPress = { lockEvents += "lockDown" },
+            lockRelease = { lockEvents += "lockUp" },
+        )
+        assertTrue(locked.setLockActive(true))
+        assertTrue(locked.onTouch(Action.DOWN, 1, intArrayOf(1)))
+        assertEquals(1, locked.activePointerId)
+        assertTrue(locked.onTouch(Action.POINTER_DOWN, 2, intArrayOf(1, 2)))
+        assertEquals(1, locked.activePointerId)
+
+        assertTrue(locked.onTouch(Action.POINTER_UP, 1, intArrayOf(1, 2)))
+        assertEquals(2, locked.activePointerId)
+        assertTrue(locked.tracking)
+        assertTrue(locked.lockActive)
+        assertEquals(listOf("lockDown"), lockEvents)
+
+        assertTrue(locked.onTouch(Action.MOVE, 2, intArrayOf(2)))
+        assertEquals(2, locked.activePointerId)
+        assertTrue(locked.tracking)
+
+        assertTrue(locked.onTouch(Action.UP, 2, intArrayOf(2)))
+        assertFalse(locked.tracking)
+        assertEquals(-1, locked.activePointerId)
+        assertTrue(locked.lockActive)
+        assertEquals(listOf("lockDown"), lockEvents)
+    }
+
+    @Test fun buttonHoldActiveHandsOverActivePointerToRemainingFingerOnPrimaryPointerUp() {
+        assertTrue(hold.setButtonHoldActive(true))
+        assertTrue(feed(Action.DOWN, 1))
+        assertEquals(1, hold.activePointerId)
+        assertTrue(feed(Action.POINTER_DOWN, 2, 1, 2))
+        assertEquals(1, hold.activePointerId)
+
+        assertTrue(feed(Action.POINTER_UP, 1, 1, 2))
+        assertEquals(2, hold.activePointerId)
+        assertTrue(hold.tracking)
+        assertTrue(hold.buttonHoldActive)
+        assertFalse(hold.holding)
+        assertTrue(events.isEmpty())
+
+        assertTrue(feed(Action.MOVE, 2))
+        assertEquals(2, hold.activePointerId)
+        assertTrue(hold.tracking)
+
+        assertTrue(feed(Action.UP, 2))
+        assertFalse(hold.tracking)
+        assertEquals(-1, hold.activePointerId)
+        assertTrue(hold.buttonHoldActive)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun computeRelativeOverflowClampsWithinBoundsAndReturnsOverflowAtEdges() {
+        assertEquals(60f to 0f, computeRelativeOverflow(50f, 10f, 0f, 100f))
+        assertEquals(100f to 7f, computeRelativeOverflow(95f, 12f, 0f, 100f))
+        assertEquals(0f to -7f, computeRelativeOverflow(5f, -12f, 0f, 100f))
+        assertEquals(100f to 15f, computeRelativeOverflow(100f, 15f, 0f, 100f))
+        assertEquals(0f to -15f, computeRelativeOverflow(0f, -15f, 0f, 100f))
+    }
+
+    @Test fun gamescopeRelativeMouseEnablesAutoForTouchHoldPointerWithoutOverridingExplicitModes() {
+        val auto = TouchGestureConfig.RELATIVE_MOUSE_AUTO
+        assertEquals(
+            TouchGestureConfig.RELATIVE_MOUSE_AUTO,
+            TouchGestureConfig.gamescopeRelativeMouse(auto, mouseAttached = false, touchpad = false, touchHoldPointer = true),
+        )
+        assertEquals(
+            TouchGestureConfig.RELATIVE_MOUSE_OFF,
+            TouchGestureConfig.gamescopeRelativeMouse(auto, mouseAttached = false, touchpad = false, touchHoldPointer = false),
+        )
+        assertEquals(
+            TouchGestureConfig.RELATIVE_MOUSE_OFF,
+            TouchGestureConfig.gamescopeRelativeMouse(auto, mouseAttached = false, touchpad = false),
+        )
+        assertEquals(
+            TouchGestureConfig.RELATIVE_MOUSE_PHYSICAL,
+            TouchGestureConfig.gamescopeRelativeMouse(auto, mouseAttached = true, touchpad = false, touchHoldPointer = true),
+        )
+        assertEquals(
+            TouchGestureConfig.RELATIVE_MOUSE_OFF,
+            TouchGestureConfig.gamescopeRelativeMouse(
+                TouchGestureConfig.RELATIVE_MOUSE_OFF,
+                mouseAttached = false,
+                touchpad = false,
+                touchHoldPointer = true,
+            ),
+        )
+        assertEquals(
+            TouchGestureConfig.RELATIVE_MOUSE_ON,
+            TouchGestureConfig.gamescopeRelativeMouse(
+                TouchGestureConfig.RELATIVE_MOUSE_ON,
+                mouseAttached = false,
+                touchpad = false,
+                touchHoldPointer = true,
+            ),
+        )
+    }
 }

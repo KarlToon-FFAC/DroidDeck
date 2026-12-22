@@ -185,7 +185,10 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                 if (update { l ->
                     val currentPreset = l.preset(editing.preset)
                     val geometry = if (!editing.click && elementProperties != null && layout != null) l.withLayout(layout.copy(elements = layout.elements.map {
-                        if (it.id == elementProperties!!.id) elementProperties!!.copy(name = elementProperties!!.name.trim().ifBlank { it.name }) else it
+                        if (it.id == elementProperties!!.id) {
+                            val saved = if (action.isSpecial) elementProperties!!.copy(slideStick = SlideStickTarget.NONE, toggle = false, turbo = false) else elementProperties!!
+                            saved.copy(name = saved.name.trim().ifBlank { it.name })
+                        } else it
                     })) else l
                     geometry.withPreset(when {
                     editing.element != null && editing.click -> currentPreset.copy(clicks = currentPreset.clicks + (editing.element.id to action))

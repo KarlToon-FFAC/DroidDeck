@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
@@ -19,14 +20,20 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputElementKind
+import com.droiddeck.launcher.input.InputLayoutScreen
+import com.droiddeck.launcher.input.InputLibraries
+import com.droiddeck.launcher.input.InputProfile
+import com.droiddeck.launcher.input.InputRole
 import com.droiddeck.launcher.input.InputSurfaceElement
 import com.droiddeck.launcher.input.SLIDE_STICK_RELEASE_HOLD_MS
+import com.droiddeck.launcher.input.SavedInputLayout
 import com.droiddeck.launcher.input.SlideStickHoldAction
 import com.droiddeck.launcher.input.SlideStickTarget
 import com.droiddeck.launcher.input.TouchHoldDragMode
 import com.droiddeck.launcher.input.TouchHoldTrigger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -316,6 +323,55 @@ class SpecialActionEditorTest {
         compose.onNodeWithTag("setting-element-toggle").assertExists()
         compose.onNodeWithTag("setting-element-turbo").assertExists()
         assertNoLegacySlideStick()
+    }
+
+    @Test fun dockedElementPanelCommitsSpecialActionSynchronouslyOnDone() {
+        for (name in listOf("input-profiles", "input-surfaces", "controller", "session")) {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        val legacyButton = buttonElement.copy(slideStick = SlideStickTarget.LEFT)
+        val layout = SavedInputLayout("special-sync-layout", "Special sync", listOf(legacyButton), screen = InputLayoutScreen.MAIN)
+        InputLibraries.update(context) { lib ->
+            lib.withLayout(layout).chooseLayout(InputProfile.GAME, InputRole.PRIMARY, layout.id)
+        }
+        val before = InputLibraries.read(context)
+        val bindingsId = before.profile(InputProfile.GAME).binding(InputRole.PRIMARY)
+        var changed = false
+        var dismissed = false
+        compose.setContent {
+            DroidDeckTheme {
+                InputSurfaceDialog(
+                    profile = InputProfile.GAME,
+                    onDismiss = { dismissed = true },
+                    onChanged = { changed = true },
+                    role = InputRole.PRIMARY,
+                    layoutId = layout.id,
+                    bindingsId = bindingsId,
+                    initialSelection = legacyButton.id,
+                )
+            }
+        }
+        compose.onNodeWithTag("input-editor-panel").assertExists()
+        compose.mainClock.autoAdvance = false
+        try {
+            routeTab(context.getString(R.string.flow_route_special)).performClick()
+            compose.onNodeWithTag("input-editor-done").performClick()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.runOnIdle {
+            assertTrue(changed)
+            assertTrue(dismissed)
+            val updated = InputLibraries.read(context)
+            val savedElement = updated.layout(InputProfile.GAME, InputRole.PRIMARY)!!.elements.single { it.id == legacyButton.id }
+            assertEquals(SlideStickTarget.NONE, savedElement.slideStick)
+            assertFalse(savedElement.toggle)
+            assertFalse(savedElement.turbo)
+            assertEquals(
+                InputAction.TouchHoldLeft(),
+                updated.preset(updated.profile(InputProfile.GAME).binding(InputRole.PRIMARY)).action(savedElement),
+            )
+        }
     }
 
     private fun setActionFields(

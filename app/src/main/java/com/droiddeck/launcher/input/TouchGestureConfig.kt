@@ -214,10 +214,16 @@ data class TouchGestureConfig(
             return if (value == MOUSE_BEHAVIOR_CLICK) MOUSE_BEHAVIOR_CLICK else MOUSE_BEHAVIOR_HOLD
         }
 
-        fun gamescopeRelativeMouse(mode: Int, mouseAttached: Boolean, touchpad: Boolean): Int = when {
+        @JvmOverloads
+        fun gamescopeRelativeMouse(
+            mode: Int,
+            mouseAttached: Boolean,
+            touchpad: Boolean,
+            touchHoldPointer: Boolean = false,
+        ): Int = when {
             mode != RELATIVE_MOUSE_AUTO -> mode
             mouseAttached -> RELATIVE_MOUSE_PHYSICAL
-            touchpad -> mode
+            touchpad || touchHoldPointer -> mode
             else -> RELATIVE_MOUSE_OFF
         }
 

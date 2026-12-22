@@ -131,7 +131,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
         val sx = grid
         val sy = grid * width / height.coerceAtLeast(1)
         fun round(value: Float, step: Float) = (Math.round(value / step) * step)
-        if (corner == 0) return e.copy(x = round(e.x, sx).coerceIn(0f, 1f - e.width), y = round(e.y, sy).coerceIn(0f, 1f - e.height))
+        if (corner == 0) return e.copy(x = round(e.x, sx).coerceIn(0f, 1f - e.width), y = round(e.y, sy).coerceIn(0f, 1f - e.height)).bounded()
         fun Float.within(low: Float, high: Float) = coerceIn(minOf(low, high), maxOf(low, high))
         val right = if (corner and 2 != 0) round(e.x + e.width, sx).within(e.x + .03f, 1f) else e.x + e.width
         val bottom = if (corner and 8 != 0) round(e.y + e.height, sy).within(e.y + .03f, 1f) else e.y + e.height
@@ -172,7 +172,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
                 }
                 if (!dragging) return true
                 val dx = (event.x - downX) / width; val dy = (event.y - downY) / height
-                val next = if (corner == 0) e.copy(x = (e.x + dx).coerceIn(0f, 1f - e.width), y = (e.y + dy).coerceIn(0f, 1f - e.height))
+                val next = if (corner == 0) e.copy(x = (e.x + dx).coerceIn(0f, 1f - e.width), y = (e.y + dy).coerceIn(0f, 1f - e.height)).bounded()
                     else {
                         val minW = (.03f * e.width / original.minOf { it.width }).coerceIn(.03f, e.width.coerceAtLeast(.03f))
                         val minH = (.03f * e.height / original.minOf { it.height }).coerceIn(.03f, e.height.coerceAtLeast(.03f))
@@ -188,7 +188,7 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
                 guideX = aligned?.x; guideY = aligned?.y
                 val f = aligned?.element ?: next.takeIf { grid > 0f }?.let { onGrid(it, corner) } ?: next
                 val sx = f.width / e.width; val sy = f.height / e.height
-                onChange(original.map { it.copy(x = f.x + (it.x - e.x) * sx, y = f.y + (it.y - e.y) * sy, width = it.width * sx, height = it.height * sy) })
+                onChange(original.map { it.copy(x = f.x + (it.x - e.x) * sx, y = f.y + (it.y - e.y) * sy, width = it.width * sx, height = it.height * sy).bounded() })
                 invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { original = emptyList(); dragging = false; clearGuides() }
