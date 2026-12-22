@@ -153,6 +153,10 @@
     <string name="input_special_slide_stick">按住滑动摇杆</string>
     <string name="input_special_slide_stick_hint">按住此按钮并向任意方向滑动即可推动所选摇杆；松手时先松开按钮，稍后摇杆回中。</string>
     <string name="input_slide_stick_target">目标摇杆</string>
+    <string name="input_slide_stick_trigger">触发时机</string>
+    <string name="input_slide_stick_trigger_hint">松开触发：滑动时仅预览方向，松手才向摇杆发送最终方向（滑回中心可取消）；滑动实时触发：滑动过程中持续推动摇杆。</string>
+    <string name="input_slide_stick_trigger_on_release">松开触发</string>
+    <string name="input_slide_stick_trigger_while_sliding">滑动实时触发</string>
     <string name="input_slide_stick_hold_action">按住时触发的动作</string>
     <string name="input_slide_stick_hold_action_hint">按住并滑动本按钮期间保持按下的动作。</string>
     <string name="input_slide_stick_hold_native">手柄按键</string>

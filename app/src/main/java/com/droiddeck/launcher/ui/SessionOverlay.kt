@@ -363,6 +363,7 @@ class DrawerActions(
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
+    val onControllerHaptics: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val airTriggers: AirTriggerMenu? = null,
     val onAirTriggers: (Boolean) -> Unit = {},
@@ -857,8 +858,10 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck), TOUCH_OFF to stringResource(R.string.widgets_off))
     val shows = listOfNotNull(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
         if (a.steam) SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam) else null)
+    val hapticsLabel = stringResource(R.string.ctrl_on_screen_haptics)
     SettingsGroup(stringResource(R.string.flow_touch_controls), key = "controller-osc", tag = noPadTag,
-        detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" })) {
+        detail = summary(sources.labelOf(source), if (source == TOUCH_DROIDDECK) shows.labelOf(oscValue) else null, c?.let { "${it.size}%" }, c?.let { "${it.onScreenOpacity}%" },
+            c?.let { if (it.onScreenHaptics > 0) "$hapticsLabel ${it.onScreenHaptics}%" else null })) {
         ChoiceRow(host, "osc", stringResource(R.string.flow_touch_type), stringResource(R.string.flow_scope_every_game), sources, source, chipModifier = track("osc")) { picked ->
             if (picked != source) a.onOsc(touchMode(picked))
         }
@@ -870,6 +873,16 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             SliderRow(stringResource(R.string.ctrl_opacity), null, it.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
                 format = { v -> "$v%" }, modifier = track("controller-opacity").testTag("controller-opacity"),
                 onChange = a.onControllerOpacity)
+            SliderRow(
+                hapticsLabel,
+                stringResource(R.string.ctrl_on_screen_haptics_hint),
+                it.onScreenHaptics,
+                ControllerPrefs.onScreenHapticsRange,
+                step = 5,
+                format = { v -> if (v == 0) off else "$v%" },
+                modifier = track("controller-haptics").testTag("controller-haptics"),
+                onChange = a.onControllerHaptics,
+            )
         }
         a.adaptiveSticks?.let { adaptive ->
             ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, adaptive,

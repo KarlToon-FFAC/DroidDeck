@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -246,14 +247,25 @@ class InputSurfaceTouchTest {
     }
 
     @Test fun onlyPanelsVibrateOnPress() {
+        val vibratorService = context.getSystemService(VibratorManager::class.java).defaultVibrator
+        val vibrator = shadowOf(vibratorService)
+        view.updateHaptics(0)
+        vibratorService.cancel()
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
         assertTrue(state().isDown(PadState.A))
-        assertNotEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(view)).lastHapticFeedbackPerformed())
+        assertFalse(vibrator.isVibrating)
         touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+
+        view.updateHaptics(60)
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+        assertTrue(vibrator.isVibrating)
+        touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+
+        vibratorService.cancel()
         val panel = InputSurfaceView(context, bridge, listOf(a))
         measure(panel)
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = panel)
-        assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(panel)).lastHapticFeedbackPerformed())
+        assertTrue(vibrator.isVibrating)
         touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = panel)
     }
 

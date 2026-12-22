@@ -29,6 +29,7 @@ import com.droiddeck.launcher.input.PC_MODIFIERS
 import com.droiddeck.launcher.input.SLIDE_STICK_RELEASE_HOLD_MS
 import com.droiddeck.launcher.input.SlideStickHoldAction
 import com.droiddeck.launcher.input.SlideStickTarget
+import com.droiddeck.launcher.input.SlideStickTrigger
 import com.droiddeck.launcher.input.TouchHoldDragMode
 import com.droiddeck.launcher.input.TouchHoldTrigger
 import com.droiddeck.launcher.input.dpadPiece
@@ -128,6 +129,16 @@ internal fun SpecialActionFields(
                     ),
                     action.target,
                 ) { onActionChange(action.copy(target = it)) }
+                ChoiceRow(
+                    host, "slide-stick-trigger",
+                    stringResource(R.string.input_slide_stick_trigger),
+                    stringResource(R.string.input_slide_stick_trigger_hint),
+                    listOf(
+                        SlideStickTrigger.ON_RELEASE to stringResource(R.string.input_slide_stick_trigger_on_release),
+                        SlideStickTrigger.WHILE_SLIDING to stringResource(R.string.input_slide_stick_trigger_while_sliding),
+                    ),
+                    action.trigger,
+                ) { onActionChange(action.copy(trigger = it)) }
                 val holdKind = when (action.holdAction) {
                     is SlideStickHoldAction.Native -> "native"
                     is SlideStickHoldAction.Keys -> "keys"

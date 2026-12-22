@@ -29,6 +29,7 @@ import com.droiddeck.launcher.input.SLIDE_STICK_RELEASE_HOLD_MS
 import com.droiddeck.launcher.input.SavedInputLayout
 import com.droiddeck.launcher.input.SlideStickHoldAction
 import com.droiddeck.launcher.input.SlideStickTarget
+import com.droiddeck.launcher.input.SlideStickTrigger
 import com.droiddeck.launcher.input.TouchHoldDragMode
 import com.droiddeck.launcher.input.TouchHoldTrigger
 import org.junit.Assert.assertEquals
@@ -206,6 +207,39 @@ class SpecialActionEditorTest {
                 InputAction.SlideStick(target = SlideStickTarget.RIGHT, holdAction = SlideStickHoldAction.Native()),
                 draft.action,
             )
+        }
+    }
+
+    @Test fun slideStickTriggerTimingDefaultsToOnReleaseUpdatesAndSurvivesDetailReset() {
+        val draft = InputActionDraft(InputAction.SlideStick())
+        assertEquals(SlideStickTrigger.ON_RELEASE, (draft.action as InputAction.SlideStick).trigger)
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        val onRelease = context.getString(R.string.input_slide_stick_trigger_on_release)
+        val whileSliding = context.getString(R.string.input_slide_stick_trigger_while_sliding)
+        compose.onNodeWithTag("setting-slide-stick-trigger")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains(onRelease, substring = false)
+        compose.onNodeWithText(context.getString(R.string.input_slide_stick_trigger), substring = false).assertIsDisplayed()
+
+        pickChoice("slide-stick-trigger", whileSliding)
+        compose.runOnIdle {
+            assertEquals(InputAction.SlideStick(trigger = SlideStickTrigger.WHILE_SLIDING), draft.action)
+        }
+
+        compose.onNodeWithTag("special-detail-open").performScrollTo().performClick()
+        compose.onNodeWithTag("slide-stick-deadzone").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(20f) }
+        compose.onNodeWithTag("special-detail-reset").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(InputAction.SlideStick(trigger = SlideStickTrigger.WHILE_SLIDING), draft.action)
+        }
+
+        compose.onNodeWithTag("special-detail-back").performScrollTo().performClick()
+        pickChoice("slide-stick-trigger", onRelease)
+        compose.runOnIdle {
+            assertEquals(InputAction.SlideStick(trigger = SlideStickTrigger.ON_RELEASE), draft.action)
         }
     }
 

@@ -74,6 +74,7 @@ sealed interface InputAction {
         val deadZonePercent: Int = 11,
         val radiusScale: Float = 1.0f,
         val showIndicator: Boolean = true,
+        val trigger: SlideStickTrigger = SlideStickTrigger.ON_RELEASE,
     ) : InputAction
 }
 

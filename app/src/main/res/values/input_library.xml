@@ -155,6 +155,10 @@
     <string name="input_special_slide_stick">Hold &amp; slide stick</string>
     <string name="input_special_slide_stick_hint">Hold this button and slide in any direction to push the chosen stick; lift to release the button and then centre the stick.</string>
     <string name="input_slide_stick_target">Target stick</string>
+    <string name="input_slide_stick_trigger">Trigger timing</string>
+    <string name="input_slide_stick_trigger_hint">On release previews direction while sliding and sends the stick only when lifted (slide back to center to cancel). While sliding moves the stick continuously.</string>
+    <string name="input_slide_stick_trigger_on_release">Trigger on release</string>
+    <string name="input_slide_stick_trigger_while_sliding">Trigger while sliding</string>
     <string name="input_slide_stick_hold_action">Hold action</string>
     <string name="input_slide_stick_hold_action_hint">Action kept pressed while you hold and slide this button.</string>
     <string name="input_slide_stick_hold_native">Controller button</string>

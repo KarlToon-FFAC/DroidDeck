@@ -20,6 +20,8 @@ object ControllerPrefs {
 
     val opacities = listOf(40, 60, 80, 100)
     val onScreenOpacityRange = 10..100
+    val onScreenHapticsRange = 0..100
+    const val DEFAULT_ON_SCREEN_HAPTICS = 50
 
     val sizes = listOf(80, 85, 90, 95, 100, 105, 110, 115, 120, 125)
 
@@ -57,6 +59,7 @@ object ControllerPrefs {
         val customLayout: Boolean,
         val mapping: Map<String, String>,
         val deadZone: Int,
+        val onScreenHaptics: Int = DEFAULT_ON_SCREEN_HAPTICS,
     )
 
     internal fun prefs(context: Context) = context.getSharedPreferences("controller", Context.MODE_PRIVATE)
@@ -80,6 +83,7 @@ object ControllerPrefs {
             customLayout = p.all.keys.any { it.startsWith("layout.") },
             mapping = mappable.associate { (id, _) -> id to target(context, id) },
             deadZone = deadZone(context),
+            onScreenHaptics = onScreenHaptics(context),
         )
     }
 
@@ -111,6 +115,13 @@ object ControllerPrefs {
 
     fun setOnScreenOpacity(context: Context, percent: Int) {
         prefs(context).edit().putInt("onScreenOpacity", percent.coerceIn(onScreenOpacityRange)).apply()
+    }
+
+    fun onScreenHaptics(context: Context): Int =
+        prefs(context).getInt("onScreenHaptics", DEFAULT_ON_SCREEN_HAPTICS).coerceIn(onScreenHapticsRange)
+
+    fun setOnScreenHaptics(context: Context, percent: Int) {
+        prefs(context).edit().putInt("onScreenHaptics", percent.coerceIn(onScreenHapticsRange)).apply()
     }
 
     fun setAdaptiveSticks(context: Context, on: Boolean) {

@@ -262,10 +262,19 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             onChanged()
                         }
                         var touch by remember { mutableStateOf(ControllerPrefs.read(context)) }
+                        val off = stringResource(R.string.widgets_off)
                         SliderRow(stringResource(R.string.flow_size_overall), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
                             format = { "$it%" }) { ControllerPrefs.setSize(context, it); touch = ControllerPrefs.read(context); onChanged() }
                         SliderRow(stringResource(R.string.ctrl_opacity), null, touch.onScreenOpacity, ControllerPrefs.onScreenOpacityRange, step = 5,
                             format = { "$it%" }) { ControllerPrefs.setOnScreenOpacity(context, it); touch = ControllerPrefs.read(context); onChanged() }
+                        SliderRow(stringResource(R.string.ctrl_on_screen_haptics), stringResource(R.string.ctrl_on_screen_haptics_hint),
+                            touch.onScreenHaptics, ControllerPrefs.onScreenHapticsRange, step = 5,
+                            format = { if (it == 0) off else "$it%" }) {
+                            ControllerPrefs.setOnScreenHaptics(context, it)
+                            ControllerHaptics.previewKeyTick(context, it)
+                            touch = ControllerPrefs.read(context)
+                            onChanged()
+                        }
                     }
                     SettingsGroup(stringResource(R.string.input_device_settings)) {
                         ToggleRow(host, "controller-rumble", stringResource(R.string.ctrl_rumble), null, controller.rumble) { ControllerPrefs.setRumble(context, it); onChanged() }

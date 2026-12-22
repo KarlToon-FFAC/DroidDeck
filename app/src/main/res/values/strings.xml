@@ -1655,6 +1655,8 @@
     <string name="ctrl_color">Color</string>
     <string name="ctrl_custom">Custom</string>
     <string name="ctrl_opacity">Opacity</string>
+    <string name="ctrl_on_screen_haptics">Button haptics</string>
+    <string name="ctrl_on_screen_haptics_hint">Crisp phone-key vibration when pressing on-screen controls (0% turns it off)</string>
     <string name="ctrl_percent">%1$d%%</string>
     <string name="ctrl_size">Button size</string>
     <string name="ctrl_adaptive">Adaptive sticks</string>

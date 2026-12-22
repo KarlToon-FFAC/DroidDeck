@@ -36,25 +36,32 @@ class ButtonSlideStickTest {
 
     private val scheduler = FakeScheduler()
     private val log = mutableListOf<String>()
-    private fun machine() = ButtonSlideStick(scheduler,
+    private fun machine(
+        holdMs: Long = SLIDE_STICK_RELEASE_HOLD_MS,
+        releaseLeadMs: Long = SLIDE_STICK_RELEASE_LEAD_MS,
+    ) = ButtonSlideStick(scheduler,
         pressButton = { log += "press" },
         releaseButton = { cancelled -> log += if (cancelled) "cancel" else "release" },
-        stick = { x, y -> log += "stick %.3f %.3f".format(x, y) })
+        stick = { x, y -> log += "stick %.3f %.3f".format(x, y) },
+        holdMs = holdMs,
+        releaseLeadMs = releaseLeadMs)
 
     @Test fun pressingTheButtonPressesItsActionAndCentresTheStick() {
         val m = machine()
         m.down(0, 100f, 100f, 100f)
         assertEquals(listOf("press", "stick 0.000 0.000"), log)
         assertTrue(m.active)
+        assertFalse(m.outsideDeadZone)
     }
 
     @Test fun slidingInsideTheDeadZoneKeepsTheStickCentred() {
         val m = machine()
-        m.down(0, 100f, 100f, 100f)
+        m.down(0, 100f, 100f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         log.clear()
         m.move(0, 100f + 100f * SLIDE_STICK_DEAD_ZONE * 0.9f, 100f)
         assertTrue(log.isEmpty())
         assertEquals(0f, m.x, 0f)
+        assertFalse(m.outsideDeadZone)
     }
 
     @Test fun slidingPastTheDeadZoneOutputsDirectionAndNormalisedMagnitude() {
@@ -66,10 +73,11 @@ class ButtonSlideStickTest {
         assertEquals(0.75f, dx / dy, 1e-4f)
         assertTrue(hypot(dx, dy) > 0f && hypot(dx, dy) < 1f)
         val m = machine()
-        m.down(0, 0f, 0f, 100f)
+        m.down(0, 0f, 0f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         log.clear()
         m.move(0, 0f, -50f)
         assertEquals(listOf("stick 0.000 %.3f".format(-expected)), log)
+        assertTrue(m.outsideDeadZone)
     }
 
     @Test fun slidingBeyondTheRadiusClampsToTheUnitCircle() {
@@ -98,9 +106,9 @@ class ButtonSlideStickTest {
         assertTrue(m.active)
     }
 
-    @Test fun liftingReleasesTheButtonFirstAndCentresTheStickAfterAbout60ms() {
+    @Test fun whileSlidingLiftingReleasesTheButtonFirstAndCentresTheStickAfterAbout60ms() {
         val m = machine()
-        m.down(0, 0f, 0f, 100f)
+        m.down(0, 0f, 0f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         m.move(0, 100f, 0f)
         log.clear()
         m.up(0)
@@ -122,14 +130,14 @@ class ButtonSlideStickTest {
         assertEquals(0, scheduler.pendingCount)
     }
 
-    @Test fun pressingAgainDuringTheHoldCancelsTheOldCentringAndDoesNotCentreTheNewPress() {
+    @Test fun whileSlidingPressingAgainDuringTheHoldCancelsTheOldCentringAndDoesNotCentreTheNewPress() {
         val m = machine()
-        m.down(0, 0f, 0f, 100f)
+        m.down(0, 0f, 0f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         m.move(0, 0f, 100f)
         m.up(0)
         scheduler.advance(30)
         log.clear()
-        m.down(0, 10f, 10f, 100f)
+        m.down(0, 10f, 10f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         assertEquals(listOf("stick 0.000 0.000", "press", "stick 0.000 0.000"), log)
         assertEquals(0, scheduler.pendingCount)
         m.move(0, 10f, 110f)
@@ -141,7 +149,7 @@ class ButtonSlideStickTest {
 
     @Test fun cancellingWhileHeldReleasesTheButtonAndCentresTheStick() {
         val m = machine()
-        m.down(0, 0f, 0f, 100f)
+        m.down(0, 0f, 0f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         m.move(0, 0f, 100f)
         log.clear()
         m.cancel()
@@ -151,7 +159,7 @@ class ButtonSlideStickTest {
 
     @Test fun cancellingDuringTheHoldDropsTheTimerAndCentresImmediately() {
         val m = machine()
-        m.down(0, 0f, 0f, 100f)
+        m.down(0, 0f, 0f, 100f, trigger = SlideStickTrigger.WHILE_SLIDING)
         m.move(0, 0f, 100f)
         m.up(0)
         log.clear()
@@ -163,7 +171,156 @@ class ButtonSlideStickTest {
         assertTrue(log.isEmpty())
     }
 
-    @Test fun targetsMapToTheMatchingStick() {
+    @Test fun onReleasePreviewsDirectionWithoutSendingStickAndFiresStickLeadReleaseHoldOnLift() {
+        val m = machine()
+        m.down(0, 0f, 0f, 100f)
+        assertEquals(listOf("press", "stick 0.000 0.000"), log)
+        assertFalse(m.outsideDeadZone)
+        log.clear()
+
+        m.move(0, 0f, -100f)
+        assertTrue(log.isEmpty())
+        assertTrue(m.outsideDeadZone)
+        assertEquals(0f, m.visualX, 1e-5f)
+        assertEquals(-1f, m.visualY, 1e-5f)
+
+        m.move(0, 100f, 0f)
+        assertTrue(log.isEmpty())
+        assertTrue(m.outsideDeadZone)
+        assertEquals(1f, m.visualX, 1e-5f)
+        assertEquals(0f, m.visualY, 1e-5f)
+
+        m.up(0)
+        assertEquals(listOf("stick 1.000 0.000"), log)
+        assertFalse(m.active)
+        assertFalse(m.outsideDeadZone)
+        assertEquals(0f, m.visualX, 0f)
+        assertEquals(0f, m.visualY, 0f)
+        assertTrue(m.holdingAfterRelease)
+
+        assertEquals(35L, SLIDE_STICK_RELEASE_LEAD_MS)
+        scheduler.advance(SLIDE_STICK_RELEASE_LEAD_MS - 1)
+        assertEquals(listOf("stick 1.000 0.000"), log)
+        scheduler.advance(1)
+        assertEquals(listOf("stick 1.000 0.000", "release"), log)
+        assertTrue(m.holdingAfterRelease)
+
+        scheduler.advance(SLIDE_STICK_RELEASE_HOLD_MS - 1)
+        assertEquals(listOf("stick 1.000 0.000", "release"), log)
+        scheduler.advance(1)
+        assertEquals(listOf("stick 1.000 0.000", "release", "stick 0.000 0.000"), log)
+        assertFalse(m.holdingAfterRelease)
+        assertEquals(0f, m.x, 0f)
+        assertEquals(0f, m.y, 0f)
+        assertEquals(0, scheduler.pendingCount)
+    }
+
+    @Test fun onReleaseReturningToDeadZoneCancelsSelectionWithoutEmittingDeflection() {
+        val m = machine()
+        m.down(0, 0f, 0f, 100f)
+        log.clear()
+
+        m.move(0, 100f, 0f)
+        assertTrue(m.outsideDeadZone)
+        assertTrue(log.isEmpty())
+
+        m.move(0, 5f, 0f)
+        assertFalse(m.outsideDeadZone)
+        assertEquals(0f, m.visualX, 0f)
+        assertEquals(0f, m.visualY, 0f)
+        assertTrue(log.isEmpty())
+
+        m.up(0)
+        assertEquals(listOf("release", "stick 0.000 0.000"), log)
+        assertEquals(0, scheduler.pendingCount)
+        assertFalse(m.holdingAfterRelease)
+    }
+
+    @Test fun onReleaseRapidRepressDuringReleaseLeadFinishesPendingReleaseCleanly() {
+        val m = machine()
+        m.down(0, 0f, 0f, 100f)
+        m.move(0, 100f, 0f)
+        m.up(0)
+        scheduler.advance(10)
+        log.clear()
+
+        m.down(0, 10f, 10f, 100f)
+        assertEquals(listOf("release", "stick 0.000 0.000", "press", "stick 0.000 0.000"), log)
+        assertEquals(0, scheduler.pendingCount)
+        assertTrue(m.active)
+
+        log.clear()
+        scheduler.advance(200)
+        assertTrue(log.isEmpty())
+        assertTrue(m.active)
+    }
+
+    @Test fun onReleaseCancelMidSlideDuringLeadAndDuringHold() {
+        val m = machine()
+        m.down(0, 0f, 0f, 100f)
+        m.move(0, 100f, 0f)
+        log.clear()
+        m.cancel()
+        assertEquals(listOf("cancel", "stick 0.000 0.000"), log)
+        assertFalse(m.active)
+        assertFalse(m.outsideDeadZone)
+        assertEquals(0, scheduler.pendingCount)
+
+        m.down(0, 0f, 0f, 100f)
+        m.move(0, 100f, 0f)
+        m.up(0)
+        scheduler.advance(10)
+        log.clear()
+        m.cancel()
+        assertEquals(listOf("cancel", "stick 0.000 0.000"), log)
+        assertEquals(0, scheduler.pendingCount)
+        log.clear()
+        scheduler.advance(200)
+        assertTrue(log.isEmpty())
+
+        m.down(0, 0f, 0f, 100f)
+        m.move(0, 100f, 0f)
+        m.up(0)
+        scheduler.advance(SLIDE_STICK_RELEASE_LEAD_MS)
+        log.clear()
+        m.cancel()
+        assertEquals(listOf("stick 0.000 0.000"), log)
+        assertEquals(0, scheduler.pendingCount)
+        log.clear()
+        scheduler.advance(200)
+        assertTrue(log.isEmpty())
+    }
+
+    @Test fun onReleaseWithZeroLeadOrZeroHoldTiming() {
+        val noLeadNoHold = machine(holdMs = 0L, releaseLeadMs = 0L)
+        noLeadNoHold.down(0, 0f, 0f, 100f)
+        noLeadNoHold.move(0, 100f, 0f)
+        log.clear()
+        noLeadNoHold.up(0)
+        assertEquals(listOf("stick 1.000 0.000", "release", "stick 0.000 0.000"), log)
+        assertEquals(0, scheduler.pendingCount)
+
+        val noLeadWithHold = machine(holdMs = 60L, releaseLeadMs = 0L)
+        noLeadWithHold.down(0, 0f, 0f, 100f)
+        noLeadWithHold.move(0, 100f, 0f)
+        log.clear()
+        noLeadWithHold.up(0)
+        assertEquals(listOf("stick 1.000 0.000", "release"), log)
+        scheduler.advance(60)
+        assertEquals(listOf("stick 1.000 0.000", "release", "stick 0.000 0.000"), log)
+
+        val withLeadNoHold = machine(holdMs = 0L, releaseLeadMs = 35L)
+        withLeadNoHold.down(0, 0f, 0f, 100f)
+        withLeadNoHold.move(0, 100f, 0f)
+        log.clear()
+        withLeadNoHold.up(0)
+        assertEquals(listOf("stick 1.000 0.000"), log)
+        scheduler.advance(35)
+        assertEquals(listOf("stick 1.000 0.000", "release", "stick 0.000 0.000"), log)
+        assertEquals(0, scheduler.pendingCount)
+    }
+
+    @Test fun targetsAndTriggersMapFromKeys() {
         assertEquals(InputControl.LS, SlideStickTarget.LEFT.control)
         assertEquals(InputControl.RS, SlideStickTarget.RIGHT.control)
         assertNull(SlideStickTarget.NONE.control)
@@ -171,11 +328,17 @@ class ButtonSlideStickTest {
         assertEquals(SlideStickTarget.RIGHT, SlideStickTarget.fromKey("right"))
         assertEquals(SlideStickTarget.NONE, SlideStickTarget.fromKey(null))
         assertEquals(SlideStickTarget.NONE, SlideStickTarget.fromKey("bogus"))
+
+        assertEquals(SlideStickTrigger.ON_RELEASE, SlideStickTrigger.fromKey("on-release"))
+        assertEquals(SlideStickTrigger.WHILE_SLIDING, SlideStickTrigger.fromKey("while-sliding"))
+        assertEquals(SlideStickTrigger.ON_RELEASE, SlideStickTrigger.fromKey(null))
+        assertEquals(SlideStickTrigger.ON_RELEASE, SlideStickTrigger.fromKey(""))
+        assertEquals(SlideStickTrigger.ON_RELEASE, SlideStickTrigger.fromKey("bogus"))
     }
 
     @Test fun perPressHoldMsZeroCentresImmediatelyWithoutScheduling() {
         val m = machine()
-        m.down(0, 0f, 0f, 100f, holdMs = 0L)
+        m.down(0, 0f, 0f, 100f, holdMs = 0L, trigger = SlideStickTrigger.WHILE_SLIDING)
         m.move(0, 100f, 0f)
         log.clear()
         m.up(0)
@@ -187,7 +350,7 @@ class ButtonSlideStickTest {
 
     @Test fun perPressCustomDeadZoneAndHoldMsOverrideDefaults() {
         val m = machine()
-        m.down(0, 0f, 0f, 100f, deadZone = 0.30f, holdMs = 150L)
+        m.down(0, 0f, 0f, 100f, deadZone = 0.30f, holdMs = 150L, trigger = SlideStickTrigger.WHILE_SLIDING)
         log.clear()
         // 25% deflection exceeds default 11% deadzone but stays inside the custom 30% deadzone.
         m.move(0, 25f, 0f)
@@ -209,7 +372,7 @@ class ButtonSlideStickTest {
         assertFalse(m.holdingAfterRelease)
     }
 
-    @Test fun slideStickActionRoundTripsAllHoldVariantsAndCustomFields() {
+    @Test fun slideStickActionRoundTripsAllHoldVariantsTriggerModesAndLegacyJson() {
         val holdActions = listOf(
             SlideStickHoldAction.None,
             SlideStickHoldAction.Native(),
@@ -217,22 +380,30 @@ class ButtonSlideStickTest {
             SlideStickHoldAction.Keys(listOf(29, 42)),
             SlideStickHoldAction.MouseButton(272),
         )
-        for (holdAction in holdActions) {
-            val action = InputAction.SlideStick(
-                target = SlideStickTarget.RIGHT,
-                holdAction = holdAction,
-                releaseHoldMs = 120,
-                deadZonePercent = 25,
-                radiusScale = 1.5f,
-                showIndicator = false,
-            )
-            val json = InputProfiles.encode(action)
-            assertEquals("slide-stick", json.getString("type"))
-            assertEquals(action, InputProfiles.decode(json))
+        for (trigger in SlideStickTrigger.entries) {
+            for (holdAction in holdActions) {
+                val action = InputAction.SlideStick(
+                    target = SlideStickTarget.RIGHT,
+                    holdAction = holdAction,
+                    releaseHoldMs = 120,
+                    deadZonePercent = 25,
+                    radiusScale = 1.5f,
+                    showIndicator = false,
+                    trigger = trigger,
+                )
+                val json = InputProfiles.encode(action)
+                assertEquals("slide-stick", json.getString("type"))
+                assertEquals(trigger.key, json.getString("trigger"))
+                assertEquals(action, InputProfiles.decode(json))
+            }
         }
         assertEquals(
-            InputAction.SlideStick(target = SlideStickTarget.LEFT),
+            InputAction.SlideStick(target = SlideStickTarget.LEFT, trigger = SlideStickTrigger.ON_RELEASE),
             InputProfiles.decode(JSONObject().put("type", "slide-stick").put("target", "left")),
+        )
+        assertEquals(
+            InputAction.SlideStick(target = SlideStickTarget.LEFT, trigger = SlideStickTrigger.ON_RELEASE),
+            InputProfiles.decode(JSONObject().put("type", "slide-stick").put("target", "left").put("trigger", "unknown")),
         )
         assertNull(InputProfiles.decode(InputProfiles.encode(InputAction.SlideStick(target = SlideStickTarget.NONE))))
     }
