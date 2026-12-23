@@ -191,6 +191,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var directController by mutableStateOf<Boolean?>(null)
     private var quickButtons by mutableStateOf<Map<InputCommand, Boolean>>(emptyMap())
     private var picturePosition by mutableStateOf("center")
+    private var pictureAutoSafeArea by mutableStateOf(false)
+    private var pictureMargins by mutableStateOf(com.droiddeck.launcher.session.PictureMargins.ZERO)
 
     private fun picturePortrait(config: android.content.res.Configuration = resources.configuration): Boolean =
         config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -208,8 +210,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val right = cutout?.safeInsetRight ?: 0
         val bottom = cutout?.safeInsetBottom ?: 0
         if (sessionRoot.paddingLeft == left && sessionRoot.paddingTop == top &&
-            sessionRoot.paddingRight == right && sessionRoot.paddingBottom == bottom) return
+            sessionRoot.paddingRight == right && sessionRoot.paddingBottom == bottom) {
+            applyPictureInsets(insets)
+            return
+        }
         sessionRoot.setPadding(left, top, right, bottom)
+        applyPictureInsets(insets)
         uiHandler.post { applyUnfoldedControls() }
     }
 
@@ -229,6 +235,32 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun applyPictureInsets(insets: android.view.WindowInsets? = window.decorView.rootWindowInsets) {
+        if (!CompositorHost.isStarted) return
+        val active = (SessionState.mode == SessionService.MODE_STEAM ||
+            SessionState.mode == SessionService.MODE_DESKTOP ||
+            SessionState.mode == SessionService.MODE_RUN) &&
+            !pipUi && !isInPictureInPictureMode && !activeCardboard.enabled &&
+            glassesScreen == null && bottomGame == null
+        if (!active) {
+            WaylandCompositor.nativeSetPictureInsets(0, 0, 0, 0)
+            return
+        }
+        val viewW = if (::surfaceView.isInitialized) surfaceView.width else 0
+        val viewH = if (::surfaceView.isInitialized) surfaceView.height else 0
+        val rootL = if (::sessionRoot.isInitialized) sessionRoot.paddingLeft else 0
+        val rootT = if (::sessionRoot.isInitialized) sessionRoot.paddingTop else 0
+        val rootR = if (::sessionRoot.isInitialized) sessionRoot.paddingRight else 0
+        val rootB = if (::sessionRoot.isInitialized) sessionRoot.paddingBottom else 0
+        val autoPx = com.droiddeck.launcher.session.PictureMarginsMath.extractAutoInsetsPx(
+            insets, rootL, rootT, rootR, rootB,
+        )
+        val bp = com.droiddeck.launcher.session.PictureMarginsMath.resolveBasisPoints(
+            pictureAutoSafeArea, autoPx, pictureMargins, viewW, viewH,
+        )
+        WaylandCompositor.nativeSetPictureInsets(bp.left, bp.top, bp.right, bp.bottom)
+    }
+
     private fun applyGameAlignment() {
         if (!CompositorHost.isStarted) return
         val active = (SessionState.mode == SessionService.MODE_STEAM ||
@@ -242,6 +274,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             else -> ALIGN_CENTER
         }
         WaylandCompositor.nativeSetScaleMode(if (active && integerScaling && SessionState.mode == SessionService.MODE_STEAM) SCALE_INTEGER else SCALE_FIT, alignment)
+        applyPictureInsets()
     }
     private var unfoldedPanel by mutableStateOf<OnScreenControls?>(null)
     private var unfoldedColumn: android.widget.LinearLayout? = null
@@ -305,6 +338,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) run() else uiHandler.post(run)
+        }
+        override fun gestureDragOverrideTrigger(action: com.droiddeck.launcher.input.InputAction.GestureDragOverride, down: Boolean) {
+            val run = { if (gestureDragOverride.onTrigger(action, down)) syncGestureDragOverride() }
             if (Looper.myLooper() == Looper.getMainLooper()) run() else uiHandler.post(run)
         }
         override fun pointer(dx: Float, dy: Float) {
@@ -675,7 +712,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             if (!value && drawerDocked) closeDockedMenu()
             if (!value) reclaimFocusAfterMenu()
-            if (value) abortTouchHoldLeft()
+            if (value) {
+                abortTouchHoldLeft()
+                releaseHeldGestureDragOverride()
+            }
         }
 
     /** The menu or a panel on the other display was touched, which moves system focus to that display. */
@@ -1537,7 +1577,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     dismissFieldKeyboard()
                 }
             }
-            androidx.compose.runtime.LaunchedEffect(picturePosition, integerScaling, SessionState.running, pipUi, cardboard.enabled) { applyGameAlignment() }
+            androidx.compose.runtime.LaunchedEffect(picturePosition, integerScaling, pictureAutoSafeArea, pictureMargins, SessionState.running, pipUi, cardboard.enabled, glassesOutputActive, bottomOutputActive) { applyGameAlignment() }
             DroidDeckTheme {
             if (pipUi) {
                 if (SessionState.suspended) androidx.compose.foundation.layout.Box(
@@ -1594,7 +1634,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(SessionState.running) { if (SessionState.running && !SessionState.snapshotSealed) leavingFrozen = false }
                 LaunchedEffect(drawerOpen, pcKeyboardOpen, inputSettingsOpen, gestureSettingsOpen, achievementsOpen, pipUi, loading.visible, SessionState.suspended) {
                     if (drawerOpen || pcKeyboardOpen || inputSettingsOpen || gestureSettingsOpen || achievementsOpen || pipUi ||
-                        loading.visible || SessionState.suspended) abortTouchHoldLeft()
+                        loading.visible || SessionState.suspended) {
+                        abortTouchHoldLeft()
+                        releaseHeldGestureDragOverride()
+                    }
                 }
                 if (thawing) com.droiddeck.launcher.ui.SessionThawOverlay(thawImage, ready = !loading.visible, title = "", onCancel = { SessionService.cancelThaw(this@SessionActivity) }) { thawing = false }
                 if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
@@ -1982,6 +2025,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.setPicturePosition(this@SessionActivity, picturePortrait(), position)
         picturePosition = position
     }
+    private val menuOnPictureAutoSafeArea: (Boolean) -> Unit = { on ->
+        SessionPrefs.setPictureAutoSafeArea(this@SessionActivity, on)
+        pictureAutoSafeArea = on
+        applyPictureInsets()
+    }
+    private val menuOnPictureMargins: (com.droiddeck.launcher.session.PictureMargins) -> Unit = { margins ->
+        val clamped = margins.clamped()
+        SessionPrefs.setPictureMargins(this@SessionActivity, picturePortrait(), clamped)
+        pictureMargins = clamped
+        applyPictureInsets()
+    }
     private val menuOnIntegerScaling: (Boolean) -> Unit = { enabled ->
         SessionPrefs.setIntegerScaling(this@SessionActivity, enabled)
         integerScaling = enabled
@@ -2076,6 +2130,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyOnScreenHaptics(percent)
         com.droiddeck.launcher.ui.ControllerHaptics.previewKeyTick(this@SessionActivity, percent)
     }
+    private val menuOnShowControlsToggle: (Boolean) -> Unit = { shown ->
+        ControllerPrefs.setShowControlsToggle(this@SessionActivity, shown)
+        controllerSettings = ControllerPrefs.read(this@SessionActivity)
+        applyControlsToggleVisibility(shown)
+    }
     private val menuOnPadType: (String) -> Unit = { id ->
         SessionPrefs.setSteamController(this@SessionActivity, id)
         com.droiddeck.launcher.session.SteamDeckPad.showPad(SessionPrefs.padType(id))
@@ -2144,7 +2203,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         effectsEditorTarget: String?,
     ) {
         SessionDrawer(drawerOpen || (docked && drawerPinned), drawerPage, drawerControllerActive, onPageChange = { drawerPage = it }, docked = docked,
-            backRequest = drawerBackRequests, onLayerChange = { drawerLayerOpen = it }, a = DrawerActions(
+            backRequest = drawerBackRequests, onLayerChange = { drawerLayerOpen = it },
+            a = buildDrawerActions(docked, effectsEditorProfileId, effectsEditorTarget, rememberDrawerCornerTap()))
+    }
+
+    private fun buildDrawerActions(
+        docked: Boolean,
+        effectsEditorProfileId: String?,
+        effectsEditorTarget: String?,
+        cornerTap: Boolean,
+    ): DrawerActions = DrawerActions(
             steam = SessionState.mode == SessionService.MODE_STEAM,
             desktop = SessionState.mode == SessionService.MODE_DESKTOP,
             systemPowerVr = com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(
@@ -2236,6 +2304,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onGameZoom = menuOnGameZoom,
             picturePosition = picturePosition,
             onPicturePosition = menuOnPicturePosition,
+            pictureAutoSafeArea = pictureAutoSafeArea,
+            onPictureAutoSafeArea = menuOnPictureAutoSafeArea,
+            pictureMargins = pictureMargins,
+            onPictureMargins = menuOnPictureMargins,
             integerScaling = integerScaling,
             onIntegerScaling = menuOnIntegerScaling,
             onUpscaler = { m -> editUpscaler(m, effectsEditorTarget, effectsEditorProfileId) },
@@ -2268,7 +2340,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onTextureLodBias = menuOnTextureLodBias,
             fpsLimit = fpsLimit,
             onFpsLimit = menuOnFpsLimit,
-            cornerTap = rememberDrawerCornerTap(),
+            cornerTap = cornerTap,
             onCornerTap = menuOnCornerTap,
             blackFrameInsertion = blackFrameInsertion,
             blackFrameInsertionAvailable = blackFrameInsertion || blackFrameInsertionAvailable(),
@@ -2296,6 +2368,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
             onControllerOpacity = menuOnControllerOpacity,
             onControllerHaptics = menuOnControllerHaptics,
+            onShowControlsToggle = menuOnShowControlsToggle,
             onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,
             onQam = if (SessionState.mode == SessionService.MODE_STEAM) ({ triggerSteamQam() }) else null,
@@ -2498,8 +2571,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             defaultProtonId = drawerDefaultProton,
             onDefaultProton = ::chooseDrawerDefaultProton,
             onGameProton = ::setDrawerGameProton,
-        ))
-    }
+        )
 
     private fun editUpscaler(m: Int, effectsEditorTarget: String?, effectsEditorProfileId: String?) {
         val target = effectsEditorTarget ?: screenEffectsTarget
@@ -2760,6 +2832,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedDeckSurface?.hapticStrength = clamped
         swappedInputSurface?.hapticStrength = clamped
         secondScreenPresentation?.controlsView?.hapticStrength = clamped
+    }
+
+    private fun applyControlsToggleVisibility(shown: Boolean = ControllerPrefs.showControlsToggle(this)) {
+        onScreenControls?.setShowQuickToggle(shown)
+        bottomInputControls?.setShowQuickToggle(shown)
+        unfoldedPanel?.setShowQuickToggle(shown)
     }
 
     private fun updateControllerPrefs(change: () -> Unit) {
@@ -3287,6 +3365,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
+        pictureAutoSafeArea = SessionPrefs.pictureAutoSafeArea(this)
+        pictureMargins = SessionPrefs.pictureMargins(this, picturePortrait())
         integerScaling = SessionPrefs.integerScaling(this)
         avoidNotch = SessionPrefs.avoidNotch(this)
         applyNotchInset()
@@ -3355,6 +3435,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!evdevMouseOn) releaseEvdevMouse()
         directCursorOn = SessionPrefs.directCursor(this)
         padType = SessionPrefs.steamController(this)
+        applyControlsToggleVisibility()
     }
 
 
@@ -3699,6 +3780,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val resized = surfaceW != 0 && (width != surfaceW || height != surfaceH)
         surfaceW = width
         surfaceH = height
+        applyPictureInsets()
         if (resized) {
             cancelTouchGestures()
             Log.i(TAG, "surface resized to ${width}x$height - rebinding the compositor")
@@ -3782,6 +3864,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onConfigurationChanged(newConfig)
         if (!pipUi && !isInPictureInPictureMode) applySessionFullscreen(newConfig)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait(newConfig))
+        pictureMargins = SessionPrefs.pictureMargins(this, picturePortrait(newConfig))
         if (refreshActivityDisplayId() && started) {
             SessionService.setActivityDisplay(this, sessionActivityDisplayId)
         }
@@ -3812,6 +3895,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::touchpad.isInitialized) touchpad.cancel()
         if (::directTouchHold.isInitialized) directTouchHold.cancel()
         abortTouchHoldLeft()
+        releaseHeldGestureDragOverride()
         if (::twoFingerGestures.isInitialized) twoFingerGestures.cancel()
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
         if (sessionTouchDown || penDown) dismissTouch = true
@@ -5009,6 +5093,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         setRelativeMouse(relativeMouseMode)
         gestureTouchStreamGate.reset()
         if (::touchscreenGestures.isInitialized) touchscreenGestures.configure(gestureConfig)
+        syncGestureDragOverride()
         if (::directTouchHold.isInitialized) directTouchHold.configure(gestureConfig)
         gesturePointerReady = false
         recognizedGesture = null
@@ -5050,6 +5135,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             recognizedGesture = gesture
             uiHandler.removeCallbacks(clearRecognizedGesture)
             uiHandler.postDelayed(clearRecognizedGesture, 1200)
+        }
+        override fun dragOverrideUsed() {
+            if (gestureDragOverride.onDragCompleted()) syncGestureDragOverride()
         }
     }
 
@@ -5863,7 +5951,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         inputUsesLocalActions = InputControl.padControls.any { inputProfile.action(InputRole.PHYSICAL, it) !is InputAction.Native }
         val usesPointer: (InputAction) -> Boolean = {
             it is InputAction.Pointer || it is InputAction.MouseButton || it is InputAction.Scroll ||
-                it is InputAction.TouchHoldLeft ||
+                it is InputAction.TouchHoldLeft || it is InputAction.GestureDragOverride ||
                 (it is InputAction.SlideStick && it.holdAction is com.droiddeck.launcher.input.SlideStickHoldAction.MouseButton)
         }
         inputUsesPointer = inputProfile.bindings.values.any { bindings -> bindings.values.any(usesPointer) } ||
@@ -5936,6 +6024,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun refreshControls() {
         padConnected = controllerConnected()
+        applyControlsToggleVisibility()
         applyUnfoldedControls()
         updateOnScreenControls()
     }
@@ -6229,6 +6318,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (next == SessionPrefs.TOUCH_OFF) cursorVisible = false
         gestureTouchStreamGate.reset()
         routedTouchMode = next
+        if (routedTouchMode != SessionPrefs.TOUCH_GESTURES) clearGestureDragOverride()
         inputHasRelativeTouchHoldDrag = computeInputHasRelativeTouchHoldDrag()
         updateTouchHoldRelativeMouse()
         requestRelativeMouse()
@@ -6420,6 +6510,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
     }
+
+    private val gestureDragOverride = com.droiddeck.launcher.input.GestureDragOverrideController()
 
     // "Touch holds the left mouse button": runtime mode (off by default, never persisted).
     private val touchHoldLeft: com.droiddeck.launcher.input.TouchHoldLeftClick = com.droiddeck.launcher.input.TouchHoldLeftClick(
@@ -6833,6 +6925,40 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         restoreTouchHoldPadClicks()
         touchHoldCursorValid = false
         syncTouchHoldState()
+    }
+
+    private fun syncGestureDragOverride() {
+        val active = gestureDragOverride.activeAction
+        com.droiddeck.launcher.input.GestureDragOverrideState.setActive(active)
+        if (!::touchscreenGestures.isInitialized) return
+        if (active == null) {
+            touchscreenGestures.clearDragOverride()
+            return
+        }
+        val dragAction = when (active.target) {
+            com.droiddeck.launcher.input.GestureDragTarget.MIDDLE -> com.droiddeck.launcher.input.TouchGestureConfig.PAN_MIDDLE_CLICK_DRAG
+            com.droiddeck.launcher.input.GestureDragTarget.RIGHT -> com.droiddeck.launcher.input.TouchGestureConfig.PAN_RIGHT_CLICK_DRAG
+            com.droiddeck.launcher.input.GestureDragTarget.LEFT -> com.droiddeck.launcher.input.TouchGestureConfig.PAN_LEFT_CLICK_DRAG
+        }
+        val movement = when (active.movement) {
+            com.droiddeck.launcher.input.GestureDragMovement.FOLLOW -> null
+            com.droiddeck.launcher.input.GestureDragMovement.DIRECT -> com.droiddeck.launcher.input.TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT
+            com.droiddeck.launcher.input.GestureDragMovement.RELATIVE -> com.droiddeck.launcher.input.TouchGestureConfig.MOUSE_DRAG_MOVEMENT_RELATIVE
+        }
+        val longPressAction = if (!active.applyToLongPress) null else when (active.target) {
+            com.droiddeck.launcher.input.GestureDragTarget.MIDDLE -> com.droiddeck.launcher.input.TouchGestureConfig.ACTION_MIDDLE_CLICK
+            com.droiddeck.launcher.input.GestureDragTarget.RIGHT -> com.droiddeck.launcher.input.TouchGestureConfig.ACTION_RIGHT_CLICK
+            com.droiddeck.launcher.input.GestureDragTarget.LEFT -> com.droiddeck.launcher.input.TouchGestureConfig.ACTION_LEFT_CLICK
+        }
+        touchscreenGestures.setDragOverride(dragAction, movement, longPressAction)
+    }
+
+    private fun releaseHeldGestureDragOverride() {
+        if (gestureDragOverride.releaseHeld()) syncGestureDragOverride()
+    }
+
+    private fun clearGestureDragOverride() {
+        if (gestureDragOverride.clearAll()) syncGestureDragOverride()
     }
 
     private fun touchpadTouch(event: MotionEvent): Boolean {
@@ -8041,6 +8167,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onPause() {
         abortTouchHoldLeft()
+        releaseHeldGestureDragOverride()
         SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
         uiHandler.removeCallbacks(topBackRetry)
@@ -8695,7 +8822,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()
         if (!hasFocus) mouseBackInput.cancel()
-        if (!hasFocus) abortTouchHoldLeft()
+        if (!hasFocus) {
+            abortTouchHoldLeft()
+            releaseHeldGestureDragOverride()
+        }
         if (!hasFocus && ::padMouse.isInitialized) padMouse.reset()
         if (runtimeRemovalBlocked) return
         if (!hasFocus) {
@@ -8756,6 +8886,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onDestroy() {
         abortTouchHoldLeft()
+        clearGestureDragOverride()
         setTouchHoldLeft(false)
         com.droiddeck.launcher.input.TouchHoldLeftState.dragFromButton = null
         com.droiddeck.launcher.session.KeepTopActivity.end()

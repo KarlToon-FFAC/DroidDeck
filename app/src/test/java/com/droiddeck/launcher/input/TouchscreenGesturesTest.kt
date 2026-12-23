@@ -25,6 +25,7 @@ class TouchscreenGesturesTest {
     private val absoluteMoves = mutableListOf<Pair<Float, Float>>()
     private val relativeMoves = mutableListOf<Pair<Float, Float>>()
     private val recognized = mutableListOf<TouchscreenGestures.Gesture>()
+    private var dragOverrideUsedCount = 0
     private var cursor = 0f to 0f
     private lateinit var gestures: TouchscreenGestures
     private var downTime = 0L
@@ -56,6 +57,7 @@ class TouchscreenGesturesTest {
             override fun showKeyboard() { events += "keyboard" }
             override fun prepareRelativePan() { events += "prepare pan" }
             override fun gesture(gesture: TouchscreenGestures.Gesture) { recognized += gesture }
+            override fun dragOverrideUsed() { dragOverrideUsedCount++ }
         })
     }
 
@@ -980,6 +982,85 @@ class TouchscreenGesturesTest {
         touch(MotionEvent.ACTION_UP, 0, a)
         advance(100)
         assertTrue(events.none { it.startsWith("button") || it.startsWith("key") || it == "keyboard" })
+    }
+
+    @Test fun middleClickDragOverridePressesMiddleDirectlyAndNotifiesUsage() {
+        gestures.setDragOverride(TouchGestureConfig.PAN_MIDDLE_CLICK_DRAG, TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT, null)
+        touch(MotionEvent.ACTION_DOWN, 0, a)
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (480f to 330f))
+        absoluteMoves.clear()
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (510f to 350f))
+        assertEquals(listOf(510f to 350f), absoluteMoves)
+        assertEquals(listOf("button 274 true"), buttons())
+        assertTrue(relativeMoves.isEmpty())
+        assertEquals(0, dragOverrideUsedCount)
+        touch(MotionEvent.ACTION_UP, 0, 7 to (510f to 350f))
+        assertEquals(listOf("button 274 true", "button 274 false"), buttons())
+        assertEquals(1, dragOverrideUsedCount)
+    }
+
+    @Test fun rightClickDragOverrideWithRelativeMovementOverridesDirectConfig() {
+        gestures.configure(TouchGestureConfig(mouseDragMovementMode = TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT))
+        gestures.setDragOverride(TouchGestureConfig.PAN_RIGHT_CLICK_DRAG, TouchGestureConfig.MOUSE_DRAG_MOVEMENT_RELATIVE, null)
+        touch(MotionEvent.ACTION_DOWN, 0, a)
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (480f to 300f))
+        relativeMoves.clear()
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (495f to 310f))
+        assertEquals(listOf(15f to 10f), relativeMoves)
+        assertEquals(listOf("button 273 true"), buttons())
+        touch(MotionEvent.ACTION_UP, 0, 7 to (495f to 310f))
+        assertEquals(listOf("button 273 true", "button 273 false"), buttons())
+        assertEquals(1, dragOverrideUsedCount)
+    }
+
+    @Test fun clearingDragOverrideMidDragKeepsAndReleasesOriginalButton() {
+        gestures.setDragOverride(TouchGestureConfig.PAN_MIDDLE_CLICK_DRAG, TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT, null)
+        touch(MotionEvent.ACTION_DOWN, 0, a)
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (480f to 300f))
+        gestures.clearDragOverride()
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (520f to 310f))
+        assertEquals(520f to 310f, cursor)
+        assertEquals(listOf("button 274 true"), buttons())
+        touch(MotionEvent.ACTION_UP, 0, 7 to (520f to 310f))
+        assertEquals(listOf("button 274 true", "button 274 false"), buttons())
+        assertEquals(1, dragOverrideUsedCount)
+    }
+
+    @Test fun longPressOverrideHoldsButtonMovesCursorReleasesAndNotifiesUsage() {
+        gestures.configure(TouchGestureConfig(
+            longPressEnabled = true,
+            longPressAction = TouchGestureConfig.ACTION_RIGHT_CLICK,
+            longPressMouseBehavior = TouchGestureConfig.MOUSE_BEHAVIOR_CLICK,
+        ))
+        gestures.setDragOverride(null, TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT, TouchGestureConfig.ACTION_MIDDLE_CLICK)
+        touch(MotionEvent.ACTION_DOWN, 0, a)
+        advance(350)
+        assertEquals(listOf("button 274 true"), buttons())
+        absoluteMoves.clear()
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (460f to 340f))
+        assertEquals(listOf(460f to 340f), absoluteMoves)
+        assertEquals(0, dragOverrideUsedCount)
+        touch(MotionEvent.ACTION_UP, 0, 7 to (460f to 340f))
+        assertEquals(listOf("button 274 true", "button 274 false"), buttons())
+        assertEquals(1, dragOverrideUsedCount)
+    }
+
+    @Test fun longPressOverrideWithRelativeMovementEmitsDeltasFromHoldOrigin() {
+        gestures.configure(TouchGestureConfig(
+            longPressEnabled = true,
+            longPressAction = TouchGestureConfig.ACTION_LEFT_CLICK,
+            mouseDragMovementMode = TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT,
+        ))
+        gestures.setDragOverride(null, TouchGestureConfig.MOUSE_DRAG_MOVEMENT_RELATIVE, TouchGestureConfig.ACTION_RIGHT_CLICK)
+        touch(MotionEvent.ACTION_DOWN, 0, a)
+        advance(350)
+        assertEquals(listOf("button 273 true"), buttons())
+        relativeMoves.clear()
+        touch(MotionEvent.ACTION_MOVE, 0, 7 to (425f to 315f))
+        assertEquals(listOf(25f to 15f), relativeMoves)
+        touch(MotionEvent.ACTION_UP, 0, 7 to (425f to 315f))
+        assertEquals(listOf("button 273 true", "button 273 false"), buttons())
+        assertEquals(1, dragOverrideUsedCount)
     }
 
     private fun batchedReturn(vararg excursion: Pair<Int, Pair<Float, Float>>) {

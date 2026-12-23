@@ -75,6 +75,7 @@ class BottomDesktopCompositorService : Service() {
             }
             WaylandCompositor.setFirstFrameListener { reply(MSG_FIRST_FRAME) }
             WaylandCompositor.nativeSetScaleMode(SCALE_FIT, ALIGN_CENTER)
+            WaylandCompositor.nativeSetPictureInsets(0, 0, 0, 0)
         }
         val turnip = com.droiddeck.launcher.gpu.TurnipDriver(this)
         val driverId = if (CompositorHost.isStarted) null else turnip.install()

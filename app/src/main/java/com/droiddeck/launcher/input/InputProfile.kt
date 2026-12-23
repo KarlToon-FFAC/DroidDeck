@@ -43,6 +43,36 @@ enum class TouchHoldDragMode(val key: String) {
     }
 }
 
+enum class GestureDragTarget(val key: String) {
+    MIDDLE("middle"),
+    RIGHT("right"),
+    LEFT("left");
+
+    companion object {
+        fun fromKey(key: String?): GestureDragTarget = entries.firstOrNull { it.key == key } ?: MIDDLE
+    }
+}
+
+enum class GestureDragTrigger(val key: String) {
+    HOLD("hold"),
+    TOGGLE("toggle"),
+    ONE_SHOT("one-shot");
+
+    companion object {
+        fun fromKey(key: String?): GestureDragTrigger = entries.firstOrNull { it.key == key } ?: HOLD
+    }
+}
+
+enum class GestureDragMovement(val key: String) {
+    FOLLOW("follow"),
+    DIRECT("direct"),
+    RELATIVE("relative");
+
+    companion object {
+        fun fromKey(key: String?): GestureDragMovement = entries.firstOrNull { it.key == key } ?: FOLLOW
+    }
+}
+
 sealed interface SlideStickHoldAction {
     data object None : SlideStickHoldAction
     data class Native(val target: InputControl? = null) : SlideStickHoldAction
@@ -67,6 +97,13 @@ sealed interface InputAction {
         val dragDeadzoneDp: Int = 0,
         val highlightActive: Boolean = true,
     ) : InputAction
+    data class GestureDragOverride(
+        val target: GestureDragTarget = GestureDragTarget.MIDDLE,
+        val trigger: GestureDragTrigger = GestureDragTrigger.HOLD,
+        val movement: GestureDragMovement = GestureDragMovement.FOLLOW,
+        val applyToLongPress: Boolean = true,
+        val highlightActive: Boolean = true,
+    ) : InputAction
     data class SlideStick(
         val target: SlideStickTarget = SlideStickTarget.LEFT,
         val holdAction: SlideStickHoldAction = SlideStickHoldAction.Native(),
@@ -79,7 +116,7 @@ sealed interface InputAction {
 }
 
 val InputAction.isSpecial: Boolean
-    get() = this is InputAction.TouchHoldLeft || this is InputAction.SlideStick
+    get() = this is InputAction.TouchHoldLeft || this is InputAction.SlideStick || this is InputAction.GestureDragOverride
 
 data class InputProfile(
     val id: String,
@@ -155,6 +192,7 @@ internal fun InputAction.validForClick(): Boolean = when (this) {
     is InputAction.Native -> target != null && target.dimensions == 1 && target != InputControl.LT && target != InputControl.RT
     is InputAction.SlideStick -> false
     is InputAction.TouchHoldLeft -> trigger != TouchHoldTrigger.HOLD_DRAG && validFor(InputControl.A)
+    is InputAction.GestureDragOverride -> trigger != GestureDragTrigger.HOLD && validFor(InputControl.A)
     else -> validFor(InputControl.A)
 }
 
@@ -174,6 +212,7 @@ internal fun InputAction.validFor(control: InputControl): Boolean = when (this) 
     is InputAction.Pointer -> control.dimensions == 2 && speed.isFinite() && speed in 100f..3000f
     is InputAction.Scroll -> control.dimensions == 2 && speed.isFinite() && speed in 1f..60f
     is InputAction.TouchHoldLeft -> control.dimensions == 1 && sensitivity.isFinite() && sensitivity in 0.3f..3.0f && dragDeadzoneDp in 0..16
+    is InputAction.GestureDragOverride -> control.dimensions == 1
     is InputAction.SlideStick -> control.dimensions == 1 && target != SlideStickTarget.NONE && releaseHoldMs in 0..250 &&
         deadZonePercent in 0..35 && radiusScale.isFinite() && radiusScale in 0.6f..2.0f && holdAction.validFor(control)
     else -> true

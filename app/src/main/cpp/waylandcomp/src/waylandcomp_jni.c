@@ -24,6 +24,7 @@
 extern int droiddeck_wayland_run(void);
 extern void droiddeck_wayland_set_scale_mode(int mode, int alignment);
 extern void droiddeck_wayland_set_zoom(int zoom_percent);
+extern void droiddeck_wayland_set_picture_insets(int left_bp, int top_bp, int right_bp, int bottom_bp);
 extern void droiddeck_wayland_send_pointer(int action, int x, int y);
 extern void droiddeck_wayland_send_touch(int action, int pointer_id, int x, int y);
 extern void droiddeck_wayland_send_pen(int flags, int x, int y);
@@ -554,6 +555,14 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZoom(JNIEnv *env,
     if (!(zoom >= 1.0f)) zoom = 1.0f;
     if (zoom > 3.0f) zoom = 3.0f;
     droiddeck_wayland_set_zoom((int)(zoom * 100.0f + 0.5f));
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetPictureInsets(
+        JNIEnv *env, jclass clazz, jint leftBp, jint topBp, jint rightBp, jint bottomBp) {
+    (void)env;
+    (void)clazz;
+    droiddeck_wayland_set_picture_insets(leftBp, topBp, rightBp, bottomBp);
 }
 
 

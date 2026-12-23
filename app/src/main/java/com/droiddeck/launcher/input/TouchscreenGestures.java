@@ -30,6 +30,7 @@ public final class TouchscreenGestures {
         void showKeyboard();
         default void prepareRelativePan() {}
         default void gesture(Gesture gesture) {}
+        default void dragOverrideUsed() {}
     }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Output output;
@@ -43,7 +44,10 @@ public final class TouchscreenGestures {
     private String delayedPressAction, pendingHoldClickReleaseAction;
     private final Map<Integer, Integer> keysDown = new LinkedHashMap<>();
     private final Map<Integer, Integer> buttonsDown = new LinkedHashMap<>();
-    private boolean leftClickDragButtonDown, rightClickDragButtonDown;
+    private boolean leftClickDragButtonDown, rightClickDragButtonDown, middleClickDragButtonDown;
+    private String dragActionOverride, dragMovementOverride, longPressActionOverride;
+    private String activeSingleFingerDragAction, activeSingleFingerDragMovementOverride, activeLongPressAction;
+    private boolean activeSingleFingerDragUsedOverride, activeLongPressUsedOverride;
 
     private static final class TapClick {
         final String action;
@@ -60,6 +64,14 @@ public final class TouchscreenGestures {
     public void configure(TouchGestureConfig config) {
         cancel();
         gestureConfig = config;
+    }
+    public void setDragOverride(String dragAction, String movementMode, String longPressAction) {
+        this.dragActionOverride = dragAction;
+        this.dragMovementOverride = movementMode;
+        this.longPressActionOverride = longPressAction;
+    }
+    public void clearDragOverride() {
+        setDragOverride(null, null, null);
     }
     public boolean onTouch(MotionEvent event) { return handleGestureTouchscreenEvent(event); }
     public void cancel() {
@@ -256,6 +268,11 @@ public final class TouchscreenGestures {
         int y = (int) event.getY(actionIndex);
 
         longPressTriggered = longPressActionHeld = false;
+        activeSingleFingerDragAction = null;
+        activeSingleFingerDragUsedOverride = false;
+        activeSingleFingerDragMovementOverride = null;
+        activeLongPressAction = null;
+        activeLongPressUsedOverride = false;
         secondTapCandidate = false;
         isDragging = false;
         dragButtonPressed = false;
@@ -293,10 +310,15 @@ public final class TouchscreenGestures {
                 secondTapCandidate = false;
                 lastTapTime = 0;
                 longPressTriggered = true;
+                String lpOverride = longPressActionOverride;
+                String lpAction = lpOverride != null ? lpOverride : gestureConfig.getLongPressAction();
+                String lpBehavior = lpOverride != null ? TouchGestureConfig.MOUSE_BEHAVIOR_HOLD : gestureConfig.getLongPressMouseBehavior();
+                activeLongPressAction = lpAction;
+                activeLongPressUsedOverride = lpOverride != null;
+                singleFingerLastRawX = touchDownRawX;
+                singleFingerLastRawY = touchDownRawY;
                 moveCursorTo((int) touchDownRawX, (int) touchDownRawY);
-                longPressActionHeld = injectHoldAction(
-                        gestureConfig.getLongPressAction(),
-                        gestureConfig.getLongPressMouseBehavior());
+                longPressActionHeld = injectHoldAction(lpAction, lpBehavior);
                 notifyGesture(Gesture.LONG_PRESS);
             };
             postDelayed(longPressRunnable, gestureConfig.getLongPressDelay());
@@ -311,7 +333,10 @@ public final class TouchscreenGestures {
         lastTapTime = 0;
         flushPendingHoldClickRelease();
         if (longPressTriggered) {
-            longPressActionHeld = releaseHoldAction(longPressActionHeld, gestureConfig.getLongPressAction());
+            longPressActionHeld = releaseHoldAction(longPressActionHeld,
+                    activeLongPressAction != null ? activeLongPressAction : gestureConfig.getLongPressAction());
+            activeLongPressAction = null;
+            activeLongPressUsedOverride = false;
             longPressTriggered = false;
         }
         cancelLongPressTimer();
@@ -362,7 +387,22 @@ public final class TouchscreenGestures {
         int x = (int) event.getX(pointerIndex);
         int y = (int) event.getY(pointerIndex);
 
-        if (longPressTriggered) return;
+        if (longPressTriggered) {
+            if (activeLongPressUsedOverride && longPressActionHeld) {
+                if (useRelativeMouseDragMovement(dragMovementOverride)) {
+                    float rawX = event.getX(pointerIndex);
+                    float rawY = event.getY(pointerIndex);
+                    float dx = rawX - singleFingerLastRawX;
+                    float dy = rawY - singleFingerLastRawY;
+                    singleFingerLastRawX = rawX;
+                    singleFingerLastRawY = rawY;
+                    moveCursorByRelativeDelta(dx, dy);
+                } else {
+                    moveCursorTo(x, y);
+                }
+            }
+            return;
+        }
 
         float rawTravel = maxFingerTravel(event, pointerIndex, touchDownRawX, touchDownRawY);
         if (secondTapCandidate && (rawTravel > doubleTapSlop
@@ -377,16 +417,19 @@ public final class TouchscreenGestures {
         cancelLongPressTimer();
         movedBeyondTapThreshold = true;
 
-        if (!isDragging && gestureConfig.getDragEnabled()) {
+        if (!isDragging && (dragActionOverride != null || gestureConfig.getDragEnabled())) {
             flushPendingTapRelease();
-            String dragAction = gestureConfig.getDragAction();
+            activeSingleFingerDragUsedOverride = dragActionOverride != null;
+            activeSingleFingerDragAction = activeSingleFingerDragUsedOverride ? dragActionOverride : gestureConfig.getDragAction();
+            activeSingleFingerDragMovementOverride = activeSingleFingerDragUsedOverride ? dragMovementOverride : null;
+            String dragAction = activeSingleFingerDragAction;
             isDragging = true;
             dragButtonPressed = true;
             singleFingerLastRawX = event.getX(pointerIndex);
             singleFingerLastRawY = event.getY(pointerIndex);
             if (isClickDragAction(dragAction)) {
                 moveCursorTo((int) touchDownRawX, (int) touchDownRawY);
-                if (useRelativeMouseDragMovement()) {
+                if (useRelativeMouseDragMovement(activeSingleFingerDragMovementOverride)) {
                     pressClickDragAction(dragAction);
                 } else {
                     performClickDragAt(event.getX(pointerIndex), event.getY(pointerIndex), dragAction);
@@ -399,8 +442,9 @@ public final class TouchscreenGestures {
         }
 
         if (isDragging) {
-            String dragAction = gestureConfig.getDragAction();
-            if (isClickDragAction(dragAction) && !useRelativeMouseDragMovement()) {
+            String dragAction = activeSingleFingerDragAction != null ? activeSingleFingerDragAction : gestureConfig.getDragAction();
+            boolean relative = useRelativeMouseDragMovement(activeSingleFingerDragMovementOverride);
+            if (isClickDragAction(dragAction) && !relative) {
                 moveCursorTo(x, y);
                 return;
             }
@@ -581,8 +625,13 @@ public final class TouchscreenGestures {
         cancelLongPressTimer();
 
         if (longPressTriggered) {
-            longPressActionHeld = releaseHoldAction(longPressActionHeld, gestureConfig.getLongPressAction());
+            boolean consumed = activeLongPressUsedOverride;
+            activeLongPressUsedOverride = false;
+            longPressActionHeld = releaseHoldAction(longPressActionHeld,
+                    activeLongPressAction != null ? activeLongPressAction : gestureConfig.getLongPressAction());
+            activeLongPressAction = null;
             longPressTriggered = false;
+            if (consumed) output.dragOverrideUsed();
             return;
         }
 
@@ -590,10 +639,15 @@ public final class TouchscreenGestures {
         float y = event.getY(actionIndex);
 
         if (isDragging && dragButtonPressed) {
+            boolean consumed = activeSingleFingerDragUsedOverride;
             releaseDragInput();
             dragButtonPressed = false;
             isDragging = false;
+            activeSingleFingerDragAction = null;
+            activeSingleFingerDragUsedOverride = false;
+            activeSingleFingerDragMovementOverride = null;
             lastTapTime = 0;
+            if (consumed) output.dragOverrideUsed();
             return;
         }
 
@@ -651,7 +705,9 @@ public final class TouchscreenGestures {
             dragButtonPressed = false;
         }
         if (longPressTriggered) {
-            longPressActionHeld = releaseHoldAction(longPressActionHeld, gestureConfig.getLongPressAction());
+            longPressActionHeld = releaseHoldAction(longPressActionHeld,
+                    activeLongPressAction != null ? activeLongPressAction : gestureConfig.getLongPressAction());
+            activeLongPressAction = null;
             longPressTriggered = false;
         }
         if (twoFingerHoldTriggered) {
@@ -664,6 +720,11 @@ public final class TouchscreenGestures {
         }
         releaseDragInput();
         isDragging = false;
+        activeSingleFingerDragAction = null;
+        activeSingleFingerDragUsedOverride = false;
+        activeSingleFingerDragMovementOverride = null;
+        activeLongPressAction = null;
+        activeLongPressUsedOverride = false;
         twoFingerDragging = false;
         twoFingerGestureMode = TWO_FINGER_GESTURE_NONE;
         threeFingerDragging = false;
@@ -984,6 +1045,11 @@ public final class TouchscreenGestures {
             dragButtonPressed = false;
         }
         isDragging = false;
+        activeSingleFingerDragAction = null;
+        activeSingleFingerDragUsedOverride = false;
+        activeSingleFingerDragMovementOverride = null;
+        activeLongPressAction = null;
+        activeLongPressUsedOverride = false;
     }
 
     private void cancelTwoFingerHoldTimer() {
@@ -1093,21 +1159,32 @@ public final class TouchscreenGestures {
             case TouchGestureConfig.PAN_RIGHT_CLICK_DRAG:
                 performClickDrag(dx, dy, MouseButton.BUTTON_RIGHT);
                 break;
+            case TouchGestureConfig.PAN_MIDDLE_CLICK_DRAG:
+                performClickDrag(dx, dy, MouseButton.BUTTON_MIDDLE);
+                break;
         }
     }
 
     private boolean isClickDragAction(String action) {
         return TouchGestureConfig.PAN_LEFT_CLICK_DRAG.equals(action)
-                || TouchGestureConfig.PAN_RIGHT_CLICK_DRAG.equals(action);
+                || TouchGestureConfig.PAN_RIGHT_CLICK_DRAG.equals(action)
+                || TouchGestureConfig.PAN_MIDDLE_CLICK_DRAG.equals(action);
     }
 
     private boolean useRelativeMouseDragMovement() {
         return TouchGestureConfig.MOUSE_DRAG_MOVEMENT_RELATIVE.equals(gestureConfig.getMouseDragMovementMode());
     }
 
+    private boolean useRelativeMouseDragMovement(String movementOverride) {
+        if (TouchGestureConfig.MOUSE_DRAG_MOVEMENT_DIRECT.equals(movementOverride)) return false;
+        if (TouchGestureConfig.MOUSE_DRAG_MOVEMENT_RELATIVE.equals(movementOverride)) return true;
+        return useRelativeMouseDragMovement();
+    }
+
     private MouseButton buttonForClickDragAction(String action) {
-        return TouchGestureConfig.PAN_RIGHT_CLICK_DRAG.equals(action)
-                ? MouseButton.BUTTON_RIGHT : MouseButton.BUTTON_LEFT;
+        if (TouchGestureConfig.PAN_MIDDLE_CLICK_DRAG.equals(action)) return MouseButton.BUTTON_MIDDLE;
+        if (TouchGestureConfig.PAN_RIGHT_CLICK_DRAG.equals(action)) return MouseButton.BUTTON_RIGHT;
+        return MouseButton.BUTTON_LEFT;
     }
 
     private void performClickDragAt(float rawX, float rawY, String action) {
@@ -1145,6 +1222,9 @@ public final class TouchscreenGestures {
         } else if (button == MouseButton.BUTTON_RIGHT && !rightClickDragButtonDown) {
             pressButton(MouseButton.BUTTON_RIGHT);
             rightClickDragButtonDown = true;
+        } else if (button == MouseButton.BUTTON_MIDDLE && !middleClickDragButtonDown) {
+            pressButton(MouseButton.BUTTON_MIDDLE);
+            middleClickDragButtonDown = true;
         }
     }
 
@@ -1167,6 +1247,10 @@ public final class TouchscreenGestures {
         if (rightClickDragButtonDown) {
             releaseButton(MouseButton.BUTTON_RIGHT);
             rightClickDragButtonDown = false;
+        }
+        if (middleClickDragButtonDown) {
+            releaseButton(MouseButton.BUTTON_MIDDLE);
+            middleClickDragButtonDown = false;
         }
     }
 

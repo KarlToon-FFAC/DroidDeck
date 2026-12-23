@@ -89,6 +89,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Frame limit | In-game menu › Display | fps, cap, limit, non-steam, desktop |
 | Frame generation | In-game menu › Display | lsfg, lossless, fps |
 | Scaling filter | In-game menu › Display | upscale, fsr, sharpness |
+| Picture safe area | In-game menu › Display | margin, inset, notch, cutout, rounded, corner, camera, safe area |
 | Performance HUD | In-game menu › Performance HUD | fps, counter, overlay, performance |
 | Hold the GPU at its top clock | In-game menu › Performance HUD | gpu, clock, max |
 | Manage power for games | In-game menu › Power | tdp, power, clocks, fan, cooler, heat, battery |
@@ -103,7 +104,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Fan mode | In-game menu › Power | fan, quiet, smart, sport, power |
 | Back to stock | In-game menu › Power | reset, restore, power |
 | Touchscreen | In-game menu › Controller | touch, mouse, direct, touchpad, click |
-| Touch controls | In-game menu › Controller | on-screen, controls, steam touch, visibility, opacity, size, haptics, vibration, tactile |
+| Touch controls | In-game menu › Controller | on-screen, controls, steam touch, visibility, opacity, size, haptics, vibration, tactile, collapse, toggle |
 | On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
 | Controller mappings | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
 | PC keyboard | In-game menu › Controller | keyboard, typing |

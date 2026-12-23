@@ -318,9 +318,11 @@ static pthread_cond_t g_req_condition = PTHREAD_COND_INITIALIZER;
 
 static volatile int g_mode = VKP_MODE_STRETCH, g_align = VKP_ALIGN_CENTER;
 static volatile float g_zoom = 1.0f;
+static volatile int g_inset_l = 0, g_inset_t = 0, g_inset_r = 0, g_inset_b = 0;
 
 static struct {
     int scene_w, scene_h, out_w, out_h, mode, align;
+    int inset_l, inset_t, inset_r, inset_b;
     float kx, ky, off_x, off_y;
     float base_kx, base_ky, base_off_x, base_off_y, zoom;
     int rx, ry, rw, rh;
@@ -535,6 +537,49 @@ void vk_present_set_zoom(float zoom) {
     pthread_mutex_unlock(&g_map_lock);
 }
 
+static void clamp_insets_bp(int *l, int *t, int *r, int *b) {
+    if (*l < 0) *l = 0; else if (*l > 4000) *l = 4000;
+    if (*t < 0) *t = 0; else if (*t > 4000) *t = 4000;
+    if (*r < 0) *r = 0; else if (*r > 4000) *r = 4000;
+    if (*b < 0) *b = 0; else if (*b > 4000) *b = 4000;
+    if (*l + *r > 7000) {
+        int sum = *l + *r;
+        *l = (*l * 7000) / sum;
+        *r = 7000 - *l;
+    }
+    if (*t + *b > 7000) {
+        int sum = *t + *b;
+        *t = (*t * 7000) / sum;
+        *b = 7000 - *t;
+    }
+}
+
+static void apply_safe_insets(int base_x, int base_y, int base_w, int base_h,
+                              int l_bp, int t_bp, int r_bp, int b_bp,
+                              int *rx, int *ry, int *rw, int *rh) {
+    clamp_insets_bp(&l_bp, &t_bp, &r_bp, &b_bp);
+    int il = (int)lroundf((float)base_w * (float)l_bp / 10000.0f);
+    int ir = (int)lroundf((float)base_w * (float)r_bp / 10000.0f);
+    int it = (int)lroundf((float)base_h * (float)t_bp / 10000.0f);
+    int ib = (int)lroundf((float)base_h * (float)b_bp / 10000.0f);
+    if (il + ir >= base_w) { il = 0; ir = 0; }
+    if (it + ib >= base_h) { it = 0; ib = 0; }
+    *rx = base_x + il;
+    *ry = base_y + it;
+    *rw = base_w - il - ir;
+    *rh = base_h - it - ib;
+}
+
+void vk_present_set_picture_insets(int left_bp, int top_bp, int right_bp, int bottom_bp) {
+    clamp_insets_bp(&left_bp, &top_bp, &right_bp, &bottom_bp);
+    pthread_mutex_lock(&g_map_lock);
+    g_inset_l = left_bp;
+    g_inset_t = top_bp;
+    g_inset_r = right_bp;
+    g_inset_b = bottom_bp;
+    pthread_mutex_unlock(&g_map_lock);
+}
+
 static const char *mode_name(int m) {
     switch (m) {
     case VKP_MODE_OFF: return "off (letterbox)";
@@ -561,22 +606,29 @@ static void update_map(int scene_w, int scene_h) {
     pthread_mutex_lock(&g_map_lock);
     int mode = g_mode, align = g_align;
     float zoom = g_zoom;
+    int il_bp = g_inset_l, it_bp = g_inset_t, ir_bp = g_inset_r, ib_bp = g_inset_b;
     int W = (int)g_extent.width, H = (int)g_extent.height;
     if (g_map.valid && g_map.scene_w == scene_w && g_map.scene_h == scene_h && g_map.out_w == W &&
-        g_map.out_h == H && g_map.mode == mode && g_map.align == align && g_map.zoom == zoom) {
+        g_map.out_h == H && g_map.mode == mode && g_map.align == align && g_map.zoom == zoom &&
+        g_map.inset_l == il_bp && g_map.inset_t == it_bp &&
+        g_map.inset_r == ir_bp && g_map.inset_b == ib_bp) {
         pthread_mutex_unlock(&g_map_lock);
         return;
     }
     g_map.valid = 0;
     g_map.scene_w = scene_w; g_map.scene_h = scene_h; g_map.out_w = W; g_map.out_h = H;
     g_map.mode = mode; g_map.align = align; g_map.zoom = zoom;
+    g_map.inset_l = il_bp; g_map.inset_t = it_bp; g_map.inset_r = ir_bp; g_map.inset_b = ib_bp;
 
+    int base_x = 0, base_y = 0, base_w = W, base_h = H;
     int half = H / 2;
     switch (align) {
-    case VKP_ALIGN_TOP:    g_map.rx = 0; g_map.ry = 0;    g_map.rw = W; g_map.rh = half; break;
-    case VKP_ALIGN_BOTTOM: g_map.rx = 0; g_map.ry = half; g_map.rw = W; g_map.rh = H - half; break;
-    default:               g_map.rx = 0; g_map.ry = 0;    g_map.rw = W; g_map.rh = H; break;
+    case VKP_ALIGN_TOP:    base_h = half; break;
+    case VKP_ALIGN_BOTTOM: base_y = half; base_h = H - half; break;
+    default:               break;
     }
+    apply_safe_insets(base_x, base_y, base_w, base_h, il_bp, it_bp, ir_bp, ib_bp,
+                      &g_map.rx, &g_map.ry, &g_map.rw, &g_map.rh);
     float sx = (float)g_map.rw / scene_w, sy = (float)g_map.rh / scene_h;
     if (mode == VKP_MODE_STRETCH) {
         g_map.kx = sx; g_map.ky = sy;
@@ -598,10 +650,10 @@ static void update_map(int scene_w, int scene_h) {
         g_map.off_x = (float)(g_map.rx + (int)((g_map.rw - scene_w * aspect) * 0.5f));
         g_map.off_y = (float)(g_map.ry + (int)((g_map.rh - scene_h * aspect) * 0.5f));
     }
-    if (align == VKP_ALIGN_PICTURE_TOP) g_map.off_y = 0;
-    else if (align == VKP_ALIGN_PICTURE_BOTTOM) g_map.off_y = H - scene_h * g_map.ky;
-    else if (align == VKP_ALIGN_PICTURE_LEFT) g_map.off_x = 0;
-    else if (align == VKP_ALIGN_PICTURE_RIGHT) g_map.off_x = W - scene_w * g_map.kx;
+    if (align == VKP_ALIGN_PICTURE_TOP) g_map.off_y = (float)g_map.ry;
+    else if (align == VKP_ALIGN_PICTURE_BOTTOM) g_map.off_y = (float)(g_map.ry + g_map.rh) - scene_h * g_map.ky;
+    else if (align == VKP_ALIGN_PICTURE_LEFT) g_map.off_x = (float)g_map.rx;
+    else if (align == VKP_ALIGN_PICTURE_RIGHT) g_map.off_x = (float)(g_map.rx + g_map.rw) - scene_w * g_map.kx;
 
     g_map.base_kx = g_map.kx;
     g_map.base_ky = g_map.ky;
@@ -636,9 +688,9 @@ static void update_map(int scene_w, int scene_h) {
             if (g_map.off_x < min_x) g_map.off_x = min_x;
             if (g_map.off_x > g_map.rx) g_map.off_x = (float)g_map.rx;
         } else if (align == VKP_ALIGN_PICTURE_LEFT) {
-            g_map.off_x = 0;
+            g_map.off_x = (float)g_map.rx;
         } else if (align == VKP_ALIGN_PICTURE_RIGHT) {
-            g_map.off_x = W - image_w;
+            g_map.off_x = (float)(g_map.rx + g_map.rw) - image_w;
         } else {
             g_map.off_x = (float)g_map.rx + (g_map.rw - image_w) * 0.5f;
         }
@@ -648,9 +700,9 @@ static void update_map(int scene_w, int scene_h) {
             if (g_map.off_y < min_y) g_map.off_y = min_y;
             if (g_map.off_y > g_map.ry) g_map.off_y = (float)g_map.ry;
         } else if (align == VKP_ALIGN_PICTURE_TOP) {
-            g_map.off_y = 0;
+            g_map.off_y = (float)g_map.ry;
         } else if (align == VKP_ALIGN_PICTURE_BOTTOM) {
-            g_map.off_y = H - image_h;
+            g_map.off_y = (float)(g_map.ry + g_map.rh) - image_h;
         } else {
             g_map.off_y = (float)g_map.ry + (g_map.rh - image_h) * 0.5f;
         }
@@ -688,7 +740,10 @@ static void update_map(int scene_w, int scene_h) {
 
     g_map.valid = 1;
     pthread_mutex_lock(&g_game_picture_lock);
-    g_game_picture_placed = mode == VKP_MODE_INTEGER || align == VKP_ALIGN_PICTURE_TOP || align == VKP_ALIGN_PICTURE_BOTTOM || align == VKP_ALIGN_PICTURE_LEFT || align == VKP_ALIGN_PICTURE_RIGHT;
+    const int has_insets = il_bp > 0 || it_bp > 0 || ir_bp > 0 || ib_bp > 0;
+    g_game_picture_placed = has_insets || mode == VKP_MODE_INTEGER || align == VKP_ALIGN_PICTURE_TOP ||
+                            align == VKP_ALIGN_PICTURE_BOTTOM || align == VKP_ALIGN_PICTURE_LEFT ||
+                            align == VKP_ALIGN_PICTURE_RIGHT;
     g_game_picture_rect[0] = g_map.off_x;
     g_game_picture_rect[1] = g_map.off_y;
     g_game_picture_rect[2] = g_map.off_x + scene_w * g_map.kx;

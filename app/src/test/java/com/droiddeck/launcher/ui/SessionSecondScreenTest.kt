@@ -22,6 +22,7 @@ import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.input.PadBridgeRoutingTest
+import com.droiddeck.launcher.session.PictureMargins
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import org.junit.After
@@ -185,6 +186,50 @@ class SessionSecondScreenTest {
         }
         compose.openSection("display")
         compose.onNodeWithTag("setting-picture-position").assertDoesNotExist()
+    }
+
+    @Test fun displaySafeAreaControlsAdjustMarginsExpandPerEdgeAndReset() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val autoSafe = mutableStateOf(false)
+        val margins = mutableStateOf(PictureMargins.ZERO)
+        val autoChanges = mutableListOf<Boolean>()
+        val marginChanges = mutableListOf<PictureMargins>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {}, actions(
+                    true, emptyList(),
+                    pictureAutoSafeArea = autoSafe.value,
+                    onPictureAutoSafeArea = { autoChanges += it; autoSafe.value = it },
+                    pictureMargins = margins.value,
+                    onPictureMargins = { marginChanges += it; margins.value = it },
+                ))
+            }
+        }
+        compose.openSection("display-safe-area")
+        compose.onNodeWithTag("picture-margin-reset").assertDoesNotExist()
+        compose.onNodeWithTag("picture-margin-left").assertDoesNotExist()
+        compose.onNodeWithTag("picture-auto-safe-area").performScrollTo().performClick()
+        assertEquals(listOf(true), autoChanges)
+        compose.onNodeWithTag("picture-margin-horizontal").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(6f) }
+        compose.onNodeWithTag("picture-margin-vertical").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(4f) }
+        assertEquals(PictureMargins(6, 4, 6, 4), margins.value)
+        compose.onNodeWithTag("picture-margin-per-edge").performScrollTo().performClick()
+        compose.onNodeWithTag("picture-margin-left").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(8f) }
+        compose.onNodeWithTag("picture-margin-right").performScrollTo().assertExists()
+        compose.onNodeWithTag("picture-margin-top").performScrollTo().assertExists()
+        compose.onNodeWithTag("picture-margin-bottom").performScrollTo().assertExists()
+        assertEquals(PictureMargins(8, 4, 6, 4), margins.value)
+        compose.onNodeWithTag("picture-margin-reset").performScrollTo().performClick()
+        assertEquals(listOf(true, false), autoChanges)
+        assertEquals(PictureMargins.ZERO, margins.value)
+        compose.onNodeWithTag("picture-margin-reset").assertDoesNotExist()
+        assertEquals(
+            listOf(PictureMargins(6, 0, 6, 0), PictureMargins(6, 4, 6, 4), PictureMargins(8, 4, 6, 4), PictureMargins.ZERO),
+            marginChanges,
+        )
     }
 
     @Test fun provisionalBottomScreenPanelSettlesOnlyOnceTheSessionIsInFront() {
@@ -487,10 +532,14 @@ class SessionSecondScreenTest {
         desktop: Boolean = !steam, direct: Boolean = false, onInputSelection: (InputRole?) -> Unit = {},
         onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
         picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
+        pictureAutoSafeArea: Boolean = false, onPictureAutoSafeArea: (Boolean) -> Unit = {},
+        pictureMargins: PictureMargins = PictureMargins.ZERO, onPictureMargins: (PictureMargins) -> Unit = {},
         controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
             picturePosition = picturePosition, onPicturePosition = onPicturePosition,
+            pictureAutoSafeArea = pictureAutoSafeArea, onPictureAutoSafeArea = onPictureAutoSafeArea,
+            pictureMargins = pictureMargins, onPictureMargins = onPictureMargins,
             isHomeApp = false, androidApps = emptyList(), hudOn = false,
             controller = controller, onControllerOpacity = onOpacity,
             micAvailable = micAvailable, micEnabled = micEnabled, onMicEnabled = onMic,

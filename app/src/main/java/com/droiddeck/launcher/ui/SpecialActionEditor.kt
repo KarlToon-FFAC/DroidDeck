@@ -21,6 +21,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.input.GestureDragMovement
+import com.droiddeck.launcher.input.GestureDragTarget
+import com.droiddeck.launcher.input.GestureDragTrigger
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputElementKind
@@ -55,8 +58,13 @@ internal fun SpecialActionFields(
     val specialTypes = buildList {
         add("touch-hold-left" to stringResource(R.string.input_special_touch_hold_left))
         if (slideStickAllowed) add("slide-stick" to stringResource(R.string.input_special_slide_stick))
+        add("gesture-drag-override" to stringResource(R.string.input_special_gesture_drag_override))
     }
-    val currentType = if (action is InputAction.SlideStick) "slide-stick" else "touch-hold-left"
+    val currentType = when (action) {
+        is InputAction.SlideStick -> "slide-stick"
+        is InputAction.GestureDragOverride -> "gesture-drag-override"
+        else -> "touch-hold-left"
+    }
     var holdKeysOpen by remember { mutableStateOf(false) }
 
     SettingsGroup(stringResource(R.string.input_special_section)) {
@@ -68,7 +76,13 @@ internal fun SpecialActionFields(
             currentType,
         ) { onSwitchSpecial(it) }
         Text(
-            stringResource(if (action is InputAction.SlideStick) R.string.input_special_slide_stick_hint else R.string.input_special_touch_hold_left_hint),
+            stringResource(
+                when (action) {
+                    is InputAction.SlideStick -> R.string.input_special_slide_stick_hint
+                    is InputAction.GestureDragOverride -> R.string.input_special_gesture_drag_override_hint
+                    else -> R.string.input_special_touch_hold_left_hint
+                },
+            ),
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -216,6 +230,59 @@ internal fun SpecialActionFields(
                     modifier = Modifier.testTag("special-detail-open"),
                 )
             }
+            is InputAction.GestureDragOverride -> {
+                ChoiceRow(
+                    host, "gesture-drag-target",
+                    stringResource(R.string.input_gesture_drag_target),
+                    null,
+                    listOf(
+                        GestureDragTarget.MIDDLE to stringResource(R.string.input_gesture_drag_target_middle),
+                        GestureDragTarget.RIGHT to stringResource(R.string.input_gesture_drag_target_right),
+                        GestureDragTarget.LEFT to stringResource(R.string.input_gesture_drag_target_left),
+                    ),
+                    action.target,
+                ) { onActionChange(action.copy(target = it)) }
+                val triggerOptions = buildList {
+                    if (slideStickAllowed) add(GestureDragTrigger.HOLD to R.string.input_gesture_drag_trigger_hold)
+                    add(GestureDragTrigger.TOGGLE to R.string.input_gesture_drag_trigger_toggle)
+                    add(GestureDragTrigger.ONE_SHOT to R.string.input_gesture_drag_trigger_one_shot)
+                }.map { (trigger, res) -> trigger to stringResource(res) }
+                ChoiceRow(
+                    host, "gesture-drag-trigger",
+                    stringResource(R.string.input_gesture_drag_trigger),
+                    null,
+                    triggerOptions,
+                    action.trigger,
+                ) { onActionChange(action.copy(trigger = it)) }
+                val triggerHint = when (action.trigger) {
+                    GestureDragTrigger.HOLD -> R.string.input_gesture_drag_trigger_hold_hint
+                    GestureDragTrigger.TOGGLE -> R.string.input_gesture_drag_trigger_toggle_hint
+                    GestureDragTrigger.ONE_SHOT -> R.string.input_gesture_drag_trigger_one_shot_hint
+                }
+                Text(
+                    stringResource(triggerHint),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val movementLabel = stringResource(
+                    when (action.movement) {
+                        GestureDragMovement.FOLLOW -> R.string.input_gesture_drag_movement_follow
+                        GestureDragMovement.DIRECT -> R.string.input_gesture_drag_movement_direct
+                        GestureDragMovement.RELATIVE -> R.string.input_gesture_drag_movement_relative
+                    },
+                )
+                val lpLabel = stringResource(
+                    if (action.applyToLongPress) R.string.input_gesture_drag_summary_lp_on else R.string.input_gesture_drag_summary_lp_off,
+                )
+                ActionRow(
+                    stringResource(R.string.input_special_detail),
+                    stringResource(R.string.input_gesture_drag_summary, movementLabel, lpLabel),
+                    stringResource(R.string.input_special_configure),
+                    onOpenDetails,
+                    modifier = Modifier.testTag("special-detail-open"),
+                )
+            }
             else -> Unit
         }
     }
@@ -264,7 +331,13 @@ internal fun SpecialActionDetailPane(
         Text(
             stringResource(
                 R.string.input_special_advanced_title,
-                stringResource(if (action is InputAction.SlideStick) R.string.input_special_slide_stick else R.string.input_special_touch_hold_left),
+                stringResource(
+                    when (action) {
+                        is InputAction.SlideStick -> R.string.input_special_slide_stick
+                        is InputAction.GestureDragOverride -> R.string.input_special_gesture_drag_override
+                        else -> R.string.input_special_touch_hold_left
+                    },
+                ),
             ),
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
@@ -367,6 +440,46 @@ internal fun SpecialActionDetailPane(
                                 deadZonePercent = 11,
                                 radiusScale = 1.0f,
                                 showIndicator = true,
+                            ),
+                        )
+                    }
+                }
+            }
+            is InputAction.GestureDragOverride -> {
+                ChoiceRow(
+                    host, "gesture-drag-movement",
+                    stringResource(R.string.input_gesture_drag_movement),
+                    stringResource(R.string.input_gesture_drag_movement_hint),
+                    listOf(
+                        GestureDragMovement.FOLLOW to stringResource(R.string.input_gesture_drag_movement_follow),
+                        GestureDragMovement.DIRECT to stringResource(R.string.input_gesture_drag_movement_direct),
+                        GestureDragMovement.RELATIVE to stringResource(R.string.input_gesture_drag_movement_relative),
+                    ),
+                    action.movement,
+                ) { onActionChange(action.copy(movement = it)) }
+                ToggleRow(
+                    host, "gesture-drag-long-press",
+                    stringResource(R.string.input_gesture_drag_apply_long_press),
+                    stringResource(R.string.input_gesture_drag_apply_long_press_hint),
+                    action.applyToLongPress,
+                ) { onActionChange(action.copy(applyToLongPress = it)) }
+                ToggleRow(
+                    host, "gesture-drag-highlight",
+                    stringResource(R.string.input_gesture_drag_highlight),
+                    stringResource(R.string.input_gesture_drag_highlight_hint),
+                    action.highlightActive,
+                ) { onActionChange(action.copy(highlightActive = it)) }
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    SecondaryButton(
+                        stringResource(R.string.input_special_reset_defaults),
+                        compact = true,
+                        modifier = Modifier.testTag("special-detail-reset"),
+                    ) {
+                        onActionChange(
+                            action.copy(
+                                movement = GestureDragMovement.FOLLOW,
+                                applyToLongPress = true,
+                                highlightActive = true,
                             ),
                         )
                     }

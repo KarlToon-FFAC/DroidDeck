@@ -104,6 +104,30 @@ class SessionScalingPrefsTest {
         assertTrue(SettingsReset.isSessionSetting("picturePosition.landscape"))
     }
 
+    @Test fun pictureMarginsPersistPerOrientationAndClamp() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertEquals(PictureMargins.ZERO, SessionPrefs.pictureMargins(ctx, portrait = true))
+        assertEquals(PictureMargins.ZERO, SessionPrefs.pictureMargins(ctx, portrait = false))
+        SessionPrefs.setPictureMargins(ctx, portrait = true, PictureMargins(2, 4, 6, 8))
+        assertEquals(PictureMargins(2, 4, 6, 8), SessionPrefs.pictureMargins(ctx, portrait = true))
+        assertEquals(PictureMargins.ZERO, SessionPrefs.pictureMargins(ctx, portrait = false))
+        SessionPrefs.setPictureMargins(ctx, portrait = false, PictureMargins(-3, 30, 5, 10))
+        assertEquals(PictureMargins(2, 4, 6, 8), SessionPrefs.pictureMargins(ctx, portrait = true))
+        assertEquals(PictureMargins(0, 25, 5, 10), SessionPrefs.pictureMargins(ctx, portrait = false))
+        assertTrue(SettingsReset.isSessionSetting("pictureMargins.portrait"))
+        assertTrue(SettingsReset.isSessionSetting("pictureMargins.landscape"))
+    }
+
+    @Test fun pictureAutoSafeAreaDefaultsToFalsePersistsAndResets() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertEquals(false, SessionPrefs.pictureAutoSafeArea(ctx))
+        SessionPrefs.setPictureAutoSafeArea(ctx, true)
+        assertEquals(true, SessionPrefs.pictureAutoSafeArea(ctx))
+        SessionPrefs.setPictureAutoSafeArea(ctx, false)
+        assertEquals(false, SessionPrefs.pictureAutoSafeArea(ctx))
+        assertTrue(SettingsReset.isSessionSetting("pictureAutoSafeArea"))
+    }
+
     @Test fun legacySavedFiltersStillResolveToAVisibleEquivalentChoice() {
         val context = RuntimeEnvironment.getApplication()
         val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)

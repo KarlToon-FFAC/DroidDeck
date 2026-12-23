@@ -34,6 +34,9 @@ import com.droiddeck.launcher.input.pointerSubset
 import com.droiddeck.launcher.input.InputSurfaceSource
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputAction
+import com.droiddeck.launcher.input.GestureDragOverrideState
+import com.droiddeck.launcher.input.GestureDragTarget
+import com.droiddeck.launcher.input.GestureDragTrigger
 import com.droiddeck.launcher.input.TouchHoldLeftState
 import com.droiddeck.launcher.input.TouchHoldTrigger
 import com.droiddeck.launcher.input.shouldMoveCursor
@@ -141,6 +144,7 @@ class InputSurfaceView(
         val owner = owners[pointer]
         if (owner is HoldButton && owner.slideStick) { owner.slideMove(pointer, x, y); return }
         if (owner is HoldButton && owner.holdDragLeft) { owner.holdDragMove(pointer, x, y); return }
+        if (owner is HoldButton && owner.holdsGestureDrag) return
         if (owner != null && owner !is HoldButton) return
         val over = elementAt(x, y) as? HoldButton
         if (over === owner) return
@@ -491,6 +495,7 @@ class InputSurfaceView(
         val slideStick get() = activeSlideStick != null
         val holdDragLeft get() = (source?.action as? InputAction.TouchHoldLeft)?.trigger == TouchHoldTrigger.HOLD_DRAG &&
             (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER)
+        val holdsGestureDrag get() = (source?.action as? InputAction.GestureDragOverride)?.trigger == GestureDragTrigger.HOLD
         // Main-looper handler rather than View.postDelayed: a view that is not attached yet would queue the centring.
         private val slideScheduler = object : SlideStickScheduler {
             override fun postDelayed(delayMs: Long, action: () -> Unit): Any = Runnable { action() }.also { slideHandler.postDelayed(it, delayMs) }
@@ -609,14 +614,21 @@ class InputSurfaceView(
             canvas.drawCircle(ox + dx, oy + dy, 10f * density, slideDot)
         }
         private val touchHoldListener: () -> Unit = { if (source?.action is InputAction.TouchHoldLeft) postInvalidate() }
+        private val gestureDragListener: () -> Unit = { if (source?.action is InputAction.GestureDragOverride) postInvalidate() }
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            if (source != null) TouchHoldLeftState.addListener(touchHoldListener)
+            if (source != null) {
+                TouchHoldLeftState.addListener(touchHoldListener)
+                GestureDragOverrideState.addListener(gestureDragListener)
+            }
         }
 
         override fun onDetachedFromWindow() {
-            if (source != null) TouchHoldLeftState.removeListener(touchHoldListener)
+            if (source != null) {
+                TouchHoldLeftState.removeListener(touchHoldListener)
+                GestureDragOverrideState.removeListener(gestureDragListener)
+            }
             cancel(); super.onDetachedFromWindow()
         }
 
@@ -634,6 +646,26 @@ class InputSurfaceView(
                 }
                 val label = if (!element.showLabel) "" else if (active) context.getString(R.string.touch_hold_left_on)
                     else element.name.takeUnless { it == element.control.label } ?: context.getString(R.string.touch_hold_left)
+                TouchHoldLeftStyle.draw(canvas, rect, radius, active, density, label, touchHoldFill, touchHoldStroke, labelPaint)
+                return
+            }
+            val dragCfg = source?.action as? InputAction.GestureDragOverride
+            if (dragCfg != null && dragCfg.highlightActive) {
+                val active = if (dragCfg.trigger == GestureDragTrigger.HOLD) down || GestureDragOverrideState.isHighlighted(dragCfg)
+                    else GestureDragOverrideState.isHighlighted(dragCfg)
+                val inset = 1.5f * density
+                rect.set(inset, inset, width - inset, height - inset)
+                val radius = when (element.buttonShape) {
+                    InputButtonShape.CIRCLE, InputButtonShape.PILL -> min(width, height) / 2f
+                    InputButtonShape.RECTANGLE -> 2 * density
+                    else -> CORNER * density
+                }
+                val shortLabel = context.getString(when (dragCfg.target) {
+                    GestureDragTarget.MIDDLE -> R.string.input_gesture_drag_short_middle
+                    GestureDragTarget.RIGHT -> R.string.input_gesture_drag_short_right
+                    GestureDragTarget.LEFT -> R.string.input_gesture_drag_short_left
+                })
+                val label = if (!element.showLabel) "" else element.name.takeUnless { it == element.control.label } ?: shortLabel
                 TouchHoldLeftStyle.draw(canvas, rect, radius, active, density, label, touchHoldFill, touchHoldStroke, labelPaint)
                 return
             }

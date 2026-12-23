@@ -759,6 +759,9 @@ static int g_input_pipe[2] = {-1, -1};
 struct input_msg { int type; int p1; int p2; int p3; int p4; };
 static atomic_int g_zoom_request_percent = 100;
 static atomic_int g_zoom_request_pending = 0;
+static pthread_mutex_t g_insets_req_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_insets_req[4] = {0, 0, 0, 0};
+static atomic_int g_insets_request_pending = 0;
 
 struct surface;
 static void constraints_surface_gone(struct surface *s);
@@ -5002,6 +5005,9 @@ static void dispatch_input(int fd, int remaining) {
         case 14:
             atomic_store(&g_zoom_request_pending, 1);
             break;
+        case 15:
+            atomic_store(&g_insets_request_pending, 1);
+            break;
         case 20: stream_take(); break;
         case 21: if (!m.p1) stream_forget_all(); schedule_render(); break;
         case 22: schedule_render(); break;
@@ -5011,6 +5017,14 @@ static void dispatch_input(int fd, int remaining) {
     if (atomic_exchange(&g_zoom_request_pending, 0)) {
         int zoom_percent = atomic_load(&g_zoom_request_percent);
         vk_present_set_zoom((float)zoom_percent / 100.0f);
+        schedule_render();
+    }
+    if (atomic_exchange(&g_insets_request_pending, 0)) {
+        int l, t, r, b;
+        pthread_mutex_lock(&g_insets_req_lock);
+        l = g_insets_req[0]; t = g_insets_req[1]; r = g_insets_req[2]; b = g_insets_req[3];
+        pthread_mutex_unlock(&g_insets_req_lock);
+        vk_present_set_picture_insets(l, t, r, b);
         schedule_render();
     }
     if (atomic_exchange(&g_output_refresh_pending, 0) &&
@@ -5064,6 +5078,26 @@ void droiddeck_wayland_set_zoom(int zoom_percent) {
     atomic_store(&g_zoom_request_percent, zoom_percent);
     atomic_store(&g_zoom_request_pending, 1);
     struct input_msg m = { 14, zoom_percent, 0, 0, 0 };
+    ssize_t n;
+    do {
+        n = write(g_input_pipe[1], &m, sizeof(m));
+    } while (n < 0 && errno == EINTR);
+    (void)n;
+}
+
+void droiddeck_wayland_set_picture_insets(int left_bp, int top_bp, int right_bp, int bottom_bp) {
+    if (g_input_pipe[1] < 0) {
+        vk_present_set_picture_insets(left_bp, top_bp, right_bp, bottom_bp);
+        return;
+    }
+    pthread_mutex_lock(&g_insets_req_lock);
+    g_insets_req[0] = left_bp;
+    g_insets_req[1] = top_bp;
+    g_insets_req[2] = right_bp;
+    g_insets_req[3] = bottom_bp;
+    pthread_mutex_unlock(&g_insets_req_lock);
+    atomic_store(&g_insets_request_pending, 1);
+    struct input_msg m = { 15, left_bp, top_bp, right_bp, bottom_bp };
     ssize_t n;
     do {
         n = write(g_input_pipe[1], &m, sizeof(m));

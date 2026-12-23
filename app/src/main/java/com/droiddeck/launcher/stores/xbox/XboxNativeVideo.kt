@@ -78,6 +78,7 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
             width, height, displayRefreshHz, 0)
         if (started) {
             WaylandCompositor.nativeSetScaleMode(SCALE_FIT, ALIGN_CENTER)
+            WaylandCompositor.nativeSetPictureInsets(0, 0, 0, 0)
             log("compositor started on ${width}x$height at ${displayRefreshHz.toInt()} Hz")
         } else {
             WaylandCompositor.nativeResizeOutput(width, height)

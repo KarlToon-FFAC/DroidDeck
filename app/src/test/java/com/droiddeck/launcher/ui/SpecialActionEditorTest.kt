@@ -17,6 +17,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.input.GestureDragMovement
+import com.droiddeck.launcher.input.GestureDragTarget
+import com.droiddeck.launcher.input.GestureDragTrigger
 import com.droiddeck.launcher.input.InputAction
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputElementKind
@@ -404,6 +407,61 @@ class SpecialActionEditorTest {
             assertEquals(
                 InputAction.TouchHoldLeft(),
                 updated.preset(updated.profile(InputProfile.GAME).binding(InputRole.PRIMARY)).action(savedElement),
+            )
+        }
+    }
+
+    @Test fun gestureDragOverrideLevelTwoAndDetailPaneEditAndReset() {
+        val draft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        routeTab(context.getString(R.string.flow_route_special)).performClick()
+        pickChoice("special-type", context.getString(R.string.input_special_gesture_drag_override))
+        compose.runOnIdle { assertEquals(InputAction.GestureDragOverride(), draft.action) }
+
+        pickChoice("gesture-drag-target", context.getString(R.string.input_gesture_drag_target_right))
+        pickChoice("gesture-drag-trigger", context.getString(R.string.input_gesture_drag_trigger_toggle))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.GestureDragOverride(
+                    target = GestureDragTarget.RIGHT,
+                    trigger = GestureDragTrigger.TOGGLE,
+                ),
+                draft.action,
+            )
+        }
+
+        compose.onNodeWithTag("special-detail-open").performScrollTo().performClick()
+        compose.onNodeWithTag("special-detail-back").performScrollTo().assertIsDisplayed()
+
+        pickChoice("gesture-drag-movement", context.getString(R.string.input_gesture_drag_movement_relative))
+        compose.onNodeWithTag("setting-gesture-drag-long-press").performScrollTo().performClick()
+        compose.onNodeWithTag("setting-gesture-drag-highlight").performScrollTo().performClick()
+
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.GestureDragOverride(
+                    target = GestureDragTarget.RIGHT,
+                    trigger = GestureDragTrigger.TOGGLE,
+                    movement = GestureDragMovement.RELATIVE,
+                    applyToLongPress = false,
+                    highlightActive = false,
+                ),
+                draft.action,
+            )
+        }
+
+        compose.onNodeWithTag("special-detail-reset").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.GestureDragOverride(
+                    target = GestureDragTarget.RIGHT,
+                    trigger = GestureDragTrigger.TOGGLE,
+                    movement = GestureDragMovement.FOLLOW,
+                    applyToLongPress = true,
+                    highlightActive = true,
+                ),
+                draft.action,
             )
         }
     }

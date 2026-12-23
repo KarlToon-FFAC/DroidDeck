@@ -275,6 +275,16 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             touch = ControllerPrefs.read(context)
                             onChanged()
                         }
+                        ToggleRow(
+                            host, "controls-toggle-button",
+                            stringResource(R.string.ctrl_show_toggle_button),
+                            stringResource(R.string.ctrl_show_toggle_button_hint),
+                            touch.showControlsToggle,
+                        ) {
+                            ControllerPrefs.setShowControlsToggle(context, it)
+                            touch = ControllerPrefs.read(context)
+                            onChanged()
+                        }
                     }
                     SettingsGroup(stringResource(R.string.input_device_settings)) {
                         ToggleRow(host, "controller-rumble", stringResource(R.string.ctrl_rumble), null, controller.rumble) { ControllerPrefs.setRumble(context, it); onChanged() }

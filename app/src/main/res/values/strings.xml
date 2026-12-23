@@ -5304,4 +5304,25 @@
     <string name="touch_hold_left_hint">While on, touching the game screen presses and holds the left mouse button while dragging moves the cursor or aims until the finger lifts.</string>
     <string name="touch_hold_left_action">Touch hold left click (toggle)</string>
     <string name="touch_hold_left_action_hint">Pressing this button turns on or off the mode where touching the screen holds the left mouse button. It never clicks in the game.</string>
+    <string name="display_safe_area">Picture safe area</string>
+    <string name="display_auto_safe_area">Avoid cutout &amp; corners</string>
+    <string name="display_auto_safe_area_hint">Shrinks the game picture inside the camera cutout and rounded corners without moving on-screen buttons.</string>
+    <string name="display_margin_horizontal">Horizontal inset</string>
+    <string name="display_margin_horizontal_hint">Pulls the left and right edges of the picture inward for this orientation.</string>
+    <string name="display_margin_vertical">Vertical inset</string>
+    <string name="display_margin_vertical_hint">Pulls the top and bottom edges of the picture inward for this orientation.</string>
+    <string name="display_margin_per_edge">Per-edge fine-tuning</string>
+    <string name="display_margin_per_edge_hint">Adjust left, right, top, and bottom margins separately.</string>
+    <string name="display_margin_left">Left margin</string>
+    <string name="display_margin_right">Right margin</string>
+    <string name="display_margin_top">Top margin</string>
+    <string name="display_margin_bottom">Bottom margin</string>
+    <string name="display_margin_reset">Reset margins</string>
+    <string name="display_margin_summary_auto">Auto</string>
+    <string name="display_margin_summary_custom">Custom</string>
+    <string name="display_margin_summary_hv">H %1$d%% · V %2$d%%</string>
+    <string name="display_margin_summary_h">H %1$d%%</string>
+    <string name="display_margin_summary_v">V %1$d%%</string>
+    <string name="ctrl_show_toggle_button">Controls collapse button</string>
+    <string name="ctrl_show_toggle_button_hint">Show the +/− button in the bottom-left corner to quickly hide or restore on-screen controls.</string>
 </resources>

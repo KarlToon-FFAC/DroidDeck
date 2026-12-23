@@ -12,6 +12,7 @@ interface InputOutput {
     fun command(command: InputCommand, role: InputRole) = command(command)
     fun requestMotion()
     fun touchHoldLeftTrigger(action: InputAction.TouchHoldLeft, down: Boolean) {}
+    fun gestureDragOverrideTrigger(action: InputAction.GestureDragOverride, down: Boolean) {}
 }
 
 class InputRouter(private val output: InputOutput) {
@@ -258,6 +259,10 @@ class InputRouter(private val output: InputOutput) {
                                 if (a.trigger == TouchHoldTrigger.HOLD_DRAG) output.touchHoldLeftTrigger(a, down)
                                 else if (down) output.touchHoldLeftTrigger(a, true)
                             }
+                            is InputAction.GestureDragOverride -> {
+                                if (a.trigger == GestureDragTrigger.HOLD) output.gestureDragOverrideTrigger(a, down)
+                                else if (down) output.gestureDragOverrideTrigger(a, true)
+                            }
                             else -> Unit
                         }
                     }
@@ -288,6 +293,7 @@ class InputRouter(private val output: InputOutput) {
                     SlideStickHoldAction.None, is SlideStickHoldAction.Native -> Unit
                 }
                 is InputAction.TouchHoldLeft -> if (held && a.trigger == TouchHoldTrigger.HOLD_DRAG) output.touchHoldLeftTrigger(a, false)
+                is InputAction.GestureDragOverride -> if (held && a.trigger == GestureDragTrigger.HOLD) output.gestureDragOverrideTrigger(a, false)
                 is InputAction.Directions -> {
                     val codes = intArrayOf(a.up, a.right, a.down, a.left)
                     for (i in directions.indices) if (directions[i] && codes[i] != 0) key(codes[i], false)
