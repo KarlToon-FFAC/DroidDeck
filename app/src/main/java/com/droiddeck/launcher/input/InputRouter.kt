@@ -122,6 +122,29 @@ class InputRouter(private val output: InputOutput) {
         if ((was == 0) != (buttons[at] == 0)) output.button(code, down)
     }
 
+    @Synchronized
+    fun pressVirtualKeys(codes: List<Int>) {
+        if (!enabled) return
+        codes.filter { it in 1..255 }.forEach { key(it, true) }
+    }
+
+    @Synchronized
+    fun releaseVirtualKeys(codes: List<Int>) {
+        codes.filter { it in 1..255 }.asReversed().forEach { key(it, false) }
+    }
+
+    @Synchronized
+    fun setVirtualButton(code: Int, down: Boolean) {
+        if (code !in 272..276) return
+        if (down && !enabled) return
+        button(code, down)
+    }
+
+    @Synchronized
+    fun sendVirtualCommand(command: InputCommand, role: InputRole) {
+        if (enabled) output.command(command, role)
+    }
+
     inner class Channel internal constructor(val role: InputRole, val control: InputControl, private val fixedAction: InputAction?, private val element: InputSurfaceElement?, private val elementClick: Boolean) {
         var action: InputAction = InputAction.Native()
             private set

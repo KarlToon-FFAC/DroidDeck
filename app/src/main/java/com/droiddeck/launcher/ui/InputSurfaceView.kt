@@ -43,6 +43,11 @@ import com.droiddeck.launcher.input.shouldMoveCursor
 import com.droiddeck.launcher.input.ButtonSlideStick
 import com.droiddeck.launcher.input.SlideStickScheduler
 import com.droiddeck.launcher.input.SlideStickTarget
+import com.droiddeck.launcher.input.TapDownResult
+import com.droiddeck.launcher.input.VirtualMenuOverlayController
+import com.droiddeck.launcher.input.VirtualMenuPulseEmitter
+import com.droiddeck.launcher.input.VirtualMenuTrigger
+import com.droiddeck.launcher.input.VirtualMenus
 import com.droiddeck.launcher.input.slideStickRadius
 import com.droiddeck.launcher.input.InputButtonIcons
 import com.droiddeck.launcher.input.InputButtonShape
@@ -83,9 +88,38 @@ class InputSurfaceView(
     var onTouchMiss: ((MotionEvent) -> Unit)? = null
     var hapticStrength: Int = if (haptics) ControllerPrefs.DEFAULT_ON_SCREEN_HAPTICS else 0
     private var forwardedPointers = 0
+    private val menuHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val menuScheduler = object : SlideStickScheduler {
+        override fun postDelayed(delayMs: Long, action: () -> Unit): Any =
+            Runnable { action() }.also { menuHandler.postDelayed(it, delayMs) }
+
+        override fun cancel(token: Any) {
+            menuHandler.removeCallbacks(token as Runnable)
+        }
+    }
+    private val virtualMenuOverlay by lazy(LazyThreadSafetyMode.NONE) {
+        VirtualMenuOverlayController(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+    }
+    private val virtualMenuRenderer by lazy(LazyThreadSafetyMode.NONE) { VirtualMenuOverlayRenderer(context) }
+    private val virtualMenuEmitter by lazy(LazyThreadSafetyMode.NONE) {
+        VirtualMenuPulseEmitter(menuScheduler, pad?.inputRouter, pad, inputRole)
+    }
+    private val virtualMenuListener: () -> Unit = {
+        post {
+            if (virtualMenuOverlay.isOpen) {
+                val id = virtualMenuOverlay.activeMenu?.id
+                virtualMenuOverlay.refreshMenu(id?.let { VirtualMenus.get(context, it) })
+                customCanvas?.invalidate()
+            }
+            invalidateHoldButtons()
+        }
+    }
+    private var menuDismissPointer = -1
+    @androidx.annotation.VisibleForTesting
+    internal val isVirtualMenuOpen: Boolean get() = virtualMenuOverlay.isOpen
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) { forwardedPointers = 0; cancelOwners(event) }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) { forwardedPointers = 0; menuDismissPointer = -1; cancelOwners(event) }
         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             val index = event.actionIndex
             if (event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE || !takesTouchAt(event.getX(index), event.getY(index)))
@@ -108,19 +142,82 @@ class InputSurfaceView(
 
     private fun route(event: MotionEvent): Boolean {
         val action = event.actionMasked
-        if (action == MotionEvent.ACTION_CANCEL) { cancelOwners(event); return true }
+        if (action == MotionEvent.ACTION_CANCEL) {
+            cancelOwners(event)
+            virtualMenuOverlay.cancel()
+            menuDismissPointer = -1
+            customCanvas?.invalidate()
+            invalidateHoldButtons()
+            return true
+        }
         val index = event.actionIndex
         val pointer = event.getPointerId(index)
         var taken = true
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            val target = elementAt(event.getX(index), event.getY(index))
-            taken = target != null
-            when {
-                target is HoldButton -> { owners[pointer] = target; target.press(pointer, true); target.slideDown(pointer, event.getX(index), event.getY(index)); target.holdDragDown(pointer, event.getX(index), event.getY(index)) }
-                target != null && !(target is StickView && target in owners.values) -> owners[pointer] = target
+            val x = event.getX(index)
+            val y = event.getY(index)
+            if (virtualMenuOverlay.isTapToggleOpen && pointer !in owners) {
+                if (!virtualMenuOverlay.isTapPointer(pointer)) {
+                    val geom = virtualMenuOverlay.geometry
+                    val hitsOverlayAction = geom != null && (geom.hitsClose(x, y) || geom.hitTest(x, y, false) >= 0)
+                    val hit = if (hitsOverlayAction) null else elementAt(x, y)
+                    if (hit is HoldButton && hit.elementId == virtualMenuOverlay.activeElementId) {
+                        virtualMenuOverlay.cancel()
+                        menuDismissPointer = pointer
+                        customCanvas?.invalidate()
+                        invalidateHoldButtons()
+                    } else {
+                        when (virtualMenuOverlay.tapDown(pointer, x, y)) {
+                            TapDownResult.ITEM -> {
+                                if (hapticStrength > 0) ControllerHaptics.keyTick(context, (hapticStrength * 0.6f).toInt().coerceAtLeast(1))
+                                customCanvas?.invalidate()
+                            }
+                            TapDownResult.CLOSE -> customCanvas?.invalidate()
+                            TapDownResult.OUTSIDE -> {
+                                menuDismissPointer = pointer
+                                customCanvas?.invalidate()
+                                invalidateHoldButtons()
+                            }
+                            TapDownResult.IGNORED -> {
+                                if (!virtualMenuOverlay.isTapPointer(pointer)) menuDismissPointer = pointer
+                            }
+                        }
+                    }
+                }
+                taken = true
+            } else {
+                val target = elementAt(x, y)
+                taken = target != null
+                when {
+                    target is HoldButton -> {
+                        owners[pointer] = target
+                        target.press(pointer, true)
+                        target.slideDown(pointer, x, y)
+                        target.holdDragDown(pointer, x, y)
+                        target.virtualMenuDown(pointer, x, y)
+                    }
+                    target != null && !(target is StickView && target in owners.values) -> owners[pointer] = target
+                }
             }
         }
-        if (action == MotionEvent.ACTION_MOVE) for (i in 0 until event.pointerCount) slide(event.getPointerId(i), event.getX(i), event.getY(i))
+        if (action == MotionEvent.ACTION_MOVE) {
+            for (i in 0 until event.pointerCount) {
+                val pid = event.getPointerId(i)
+                val px = event.getX(i)
+                val py = event.getY(i)
+                when {
+                    virtualMenuOverlay.isTapPointer(pid) -> {
+                        val changed = virtualMenuOverlay.tapMove(pid, px, py)
+                        if (changed && virtualMenuOverlay.hoveredIndex >= 0 && hapticStrength > 0) {
+                            ControllerHaptics.keyTick(context, (hapticStrength * 0.7f).toInt().coerceAtLeast(1))
+                        }
+                        customCanvas?.invalidate()
+                    }
+                    pid == menuDismissPointer -> Unit
+                    else -> slide(pid, px, py)
+                }
+            }
+        }
         for (view in owners.values.distinct()) {
             if (view is HoldButton) continue
             var bits = 0
@@ -130,11 +227,35 @@ class InputSurfaceView(
             }
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            (owners.remove(pointer) as? HoldButton)?.let {
-                val cancelled = event.flags and MotionEvent.FLAG_CANCELED != 0
-                it.press(pointer, false, cancelled)
-                it.slideUp(pointer, cancelled)
-                it.holdDragUp(pointer)
+            when {
+                virtualMenuOverlay.isTapPointer(pointer) -> {
+                    val cancelled = event.flags and MotionEvent.FLAG_CANCELED != 0
+                    val item = virtualMenuOverlay.tapUp(pointer, cancelled, event.getX(index), event.getY(index))
+                    if (item != null) {
+                        if (hapticStrength > 0) ControllerHaptics.keyTick(context, (hapticStrength * 0.7f).toInt().coerceAtLeast(1))
+                        virtualMenuEmitter.trigger(item.action)
+                    }
+                    customCanvas?.invalidate()
+                    if (!virtualMenuOverlay.isOpen) invalidateHoldButtons()
+                }
+                pointer == menuDismissPointer -> menuDismissPointer = -1
+                else -> (owners.remove(pointer) as? HoldButton)?.let {
+                    val cancelled = event.flags and MotionEvent.FLAG_CANCELED != 0
+                    it.press(pointer, false, cancelled)
+                    it.slideUp(pointer, cancelled)
+                    it.holdDragUp(pointer)
+                    if (virtualMenuOverlay.isHoldPointer(pointer)) {
+                        val item = virtualMenuOverlay.upHold(pointer, cancelled)
+                        if (item != null) {
+                            if (hapticStrength > 0) ControllerHaptics.keyTick(context, (hapticStrength * 0.7f).toInt().coerceAtLeast(1))
+                            virtualMenuEmitter.trigger(item.action)
+                        }
+                        customCanvas?.invalidate()
+                        invalidateHoldButtons()
+                    } else if (!cancelled && it.isVirtualMenuTapToggle && hits(it, event.getX(index), event.getY(index), slack(it))) {
+                        it.virtualMenuToggleTap()
+                    }
+                }
             }
         }
         return taken
@@ -142,6 +263,15 @@ class InputSurfaceView(
 
     private fun slide(pointer: Int, x: Float, y: Float) {
         val owner = owners[pointer]
+        if (owner is HoldButton && virtualMenuOverlay.isHoldPointer(pointer)) {
+            val changed = virtualMenuOverlay.moveHold(pointer, x, y)
+            if (changed && virtualMenuOverlay.hoveredIndex >= 0 && hapticStrength > 0) {
+                ControllerHaptics.keyTick(context, (hapticStrength * 0.7f).toInt().coerceAtLeast(1))
+            }
+            customCanvas?.invalidate()
+            return
+        }
+        if (owner is HoldButton && owner.isVirtualMenuTapToggle) return
         if (owner is HoldButton && owner.slideStick) { owner.slideMove(pointer, x, y); return }
         if (owner is HoldButton && owner.holdDragLeft) { owner.holdDragMove(pointer, x, y); return }
         if (owner is HoldButton && owner.holdsGestureDrag) return
@@ -154,6 +284,12 @@ class InputSurfaceView(
             // Sliding onto a slide-stick button starts its stick from where the finger entered it.
             over.slideDown(pointer, x, y)
             over.holdDragDown(pointer, x, y)
+        }
+    }
+
+    private fun invalidateHoldButtons() {
+        customCanvas?.let { canvas ->
+            for (i in 0 until canvas.childCount) (canvas.getChildAt(i) as? HoldButton)?.invalidate()
         }
     }
 
@@ -187,7 +323,9 @@ class InputSurfaceView(
     }
 
     private fun updateClipChildren() {
-        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE } && elementSources.none { it.action is InputAction.SlideStick }
+        clipChildren = customLayout.none { it.slideStick != SlideStickTarget.NONE } &&
+            elementSources.none { it.action is InputAction.SlideStick } &&
+            elementSources.none { it.action is InputAction.VirtualMenu }
     }
 
     fun updateCustomLayout(requested: List<InputSurfaceElement>) {
@@ -199,6 +337,8 @@ class InputSurfaceView(
             updateClipChildren()
             customCanvas?.requestLayout()
         } else {
+            virtualMenuOverlay.cancel()
+            menuDismissPointer = -1
             elementSources.forEach { it.close() }; elementSources.clear()
             owners.clear(); content.removeAllViews(); renderCustom(pad)
         }
@@ -208,7 +348,11 @@ class InputSurfaceView(
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         try { cancelOwners(cancel) } finally { cancel.recycle() }
+        virtualMenuOverlay.cancel()
+        virtualMenuEmitter.cancelAll()
+        menuDismissPointer = -1
         customCanvas?.let { canvas -> for (i in 0 until canvas.childCount) (canvas.getChildAt(i) as? HoldButton)?.cancel() }
+        customCanvas?.invalidate()
         forwardedPointers = 0
         elementSources.forEach { it.release() }
     }
@@ -267,6 +411,7 @@ class InputSurfaceView(
                 }
                 super.dispatchDraw(canvas)
                 for (i in 0 until childCount) (getChildAt(i) as? HoldButton)?.drawSlideStick(canvas)
+                virtualMenuRenderer.draw(canvas, virtualMenuOverlay)
             }
         }
         canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || it.adaptiveStick) }
@@ -343,6 +488,7 @@ class InputSurfaceView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        VirtualMenus.addListener(virtualMenuListener)
         if (pad != null && elementSources.isEmpty()) {
             owners.clear(); content.removeAllViews()
             renderCustom(pad)
@@ -350,12 +496,16 @@ class InputSurfaceView(
     }
 
     override fun onDetachedFromWindow() {
+        VirtualMenus.removeListener(virtualMenuListener)
+        virtualMenuOverlay.cancel()
+        virtualMenuEmitter.cancelAll()
+        menuDismissPointer = -1
         elementSources.forEach { it.close() }
         elementSources.clear()
         super.onDetachedFromWindow()
     }
 
-    fun takesTouchAt(x: Float, y: Float): Boolean = elementAt(x, y) != null
+    fun takesTouchAt(x: Float, y: Float): Boolean = virtualMenuOverlay.isTapToggleOpen || elementAt(x, y) != null
 
     private fun elementAt(x: Float, y: Float): View? {
         val canvas = customCanvas ?: return null
@@ -495,7 +645,46 @@ class InputSurfaceView(
         val slideStick get() = activeSlideStick != null
         val holdDragLeft get() = (source?.action as? InputAction.TouchHoldLeft)?.trigger == TouchHoldTrigger.HOLD_DRAG &&
             (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER)
+        val elementId: String get() = element.id
+        val virtualMenuAction: InputAction.VirtualMenu? get() = source?.action as? InputAction.VirtualMenu
+        val isVirtualMenuTapToggle: Boolean get() = virtualMenuAction?.trigger == VirtualMenuTrigger.TAP_TOGGLE
         val holdsGestureDrag get() = (source?.action as? InputAction.GestureDragOverride)?.trigger == GestureDragTrigger.HOLD
+
+        fun virtualMenuDown(pointer: Int, x: Float, y: Float) {
+            val cfg = virtualMenuAction ?: return
+            if (cfg.trigger != VirtualMenuTrigger.HOLD_SLIDE_RELEASE || pointer < 0 || virtualMenuOverlay.isHoldOpen) return
+            val menu = VirtualMenus.get(context, cfg.menuId)?.takeIf { it.items.isNotEmpty() } ?: return
+            virtualMenuOverlay.openHold(
+                elementId = element.id,
+                menu = menu,
+                action = cfg,
+                pointer = pointer,
+                anchorX = x,
+                anchorY = y,
+                surfaceWidth = this@InputSurfaceView.width.toFloat(),
+                surfaceHeight = this@InputSurfaceView.height.toFloat(),
+                density = density,
+            )
+            customCanvas?.invalidate()
+            invalidateHoldButtons()
+        }
+
+        fun virtualMenuToggleTap() {
+            val cfg = virtualMenuAction ?: return
+            val menu = VirtualMenus.get(context, cfg.menuId)?.takeIf { it.items.isNotEmpty() } ?: return
+            virtualMenuOverlay.toggleTap(
+                elementId = element.id,
+                menu = menu,
+                action = cfg,
+                anchorX = originX(this) + width / 2f,
+                anchorY = originY(this) + height / 2f,
+                surfaceWidth = this@InputSurfaceView.width.toFloat(),
+                surfaceHeight = this@InputSurfaceView.height.toFloat(),
+                density = density,
+            )
+            customCanvas?.invalidate()
+            invalidateHoldButtons()
+        }
         // Main-looper handler rather than View.postDelayed: a view that is not attached yet would queue the centring.
         private val slideScheduler = object : SlideStickScheduler {
             override fun postDelayed(delayMs: Long, action: () -> Unit): Any = Runnable { action() }.also { slideHandler.postDelayed(it, delayMs) }
@@ -668,6 +857,38 @@ class InputSurfaceView(
                 val label = if (!element.showLabel) "" else element.name.takeUnless { it == element.control.label } ?: shortLabel
                 TouchHoldLeftStyle.draw(canvas, rect, radius, active, density, label, touchHoldFill, touchHoldStroke, labelPaint)
                 return
+            }
+            val menuCfg = source?.action as? InputAction.VirtualMenu
+            if (menuCfg != null) {
+                val isActive = virtualMenuOverlay.isOpen && virtualMenuOverlay.activeElementId == element.id
+                val menuLabel = {
+                    VirtualMenus.get(context, menuCfg.menuId)?.name ?: context.getString(R.string.input_virtual_menu_short)
+                }
+                if (menuCfg.highlightActive && isActive) {
+                    val inset = 1.5f * density
+                    rect.set(inset, inset, width - inset, height - inset)
+                    val radius = when (element.buttonShape) {
+                        InputButtonShape.CIRCLE, InputButtonShape.PILL -> min(width, height) / 2f
+                        InputButtonShape.RECTANGLE -> 2 * density
+                        else -> CORNER * density
+                    }
+                    val label = if (!element.showLabel) "" else element.name.takeUnless { it == element.control.label } ?: menuLabel()
+                    TouchHoldLeftStyle.draw(canvas, rect, radius, true, density, label, touchHoldFill, touchHoldStroke, labelPaint)
+                    return
+                }
+                if (element.showLabel && element.icon == 0 && element.image.isEmpty() && element.name == element.control.label) {
+                    val lit = highlighted
+                    val classic = classic(element)
+                    drawSurface(canvas, lit, element.buttonShape, classic)
+                    val label = menuLabel()
+                    labelPaint.color = if (classic && tint != null) textColor(lit) else if (lit) ACCENT else TEXT
+                    labelPaint.style = Paint.Style.FILL
+                    labelPaint.textSize = min(height * .3f, 30 * density)
+                    val labelWidth = labelPaint.measureText(label)
+                    if (labelWidth > width * .84f && labelWidth > 0f) labelPaint.textSize *= width * .84f / labelWidth
+                    canvas.drawText(label, width / 2f, height / 2f + labelPaint.textSize * .35f, labelPaint)
+                    return
+                }
             }
             val lit = highlighted
             val classic = classic(element)

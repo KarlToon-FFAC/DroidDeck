@@ -16,15 +16,15 @@ import com.droiddeck.launcher.input.*
 internal class InputActionDraft(initial: InputAction) {
     var action by mutableStateOf(initial)
     private val drafts = mutableMapOf<String, InputAction>()
-    var specialType by mutableStateOf(typeOf(initial).takeIf { it == "touch-hold-left" || it == "slide-stick" || it == "gesture-drag-override" } ?: "touch-hold-left")
+    var specialType by mutableStateOf(typeOf(initial).takeIf { it == "touch-hold-left" || it == "slide-stick" || it == "gesture-drag-override" || it == "virtual-menu" } ?: "touch-hold-left")
         private set
-    var localType by mutableStateOf(typeOf(initial).takeUnless { it == "native" || it == "disabled" || it == "touch-hold-left" || it == "slide-stick" || it == "gesture-drag-override" } ?: "keys")
+    var localType by mutableStateOf(typeOf(initial).takeUnless { it == "native" || it == "disabled" || it == "touch-hold-left" || it == "slide-stick" || it == "gesture-drag-override" || it == "virtual-menu" } ?: "keys")
         private set
 
     fun switch(type: String, initial: () -> InputAction) {
         drafts[typeOf(action)] = action
         action = drafts[type] ?: initial()
-        if (type == "touch-hold-left" || type == "slide-stick" || type == "gesture-drag-override") specialType = type
+        if (type == "touch-hold-left" || type == "slide-stick" || type == "gesture-drag-override" || type == "virtual-menu") specialType = type
         else if (type != "native" && type != "disabled") localType = type
     }
 
@@ -35,6 +35,7 @@ internal class InputActionDraft(initial: InputAction) {
             is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"
             is InputAction.Directions -> "directions"; is InputAction.TouchHoldLeft -> "touch-hold-left"
             is InputAction.SlideStick -> "slide-stick"; is InputAction.GestureDragOverride -> "gesture-drag-override"
+            is InputAction.VirtualMenu -> "virtual-menu"
             is InputAction.Keys -> "keys"
         }
     }
@@ -74,6 +75,26 @@ internal fun InputActionFields(
     val specialAvailable = control.dimensions == 1
     var specialDetails by remember(element?.id, control, click) { mutableStateOf(false) }
     LaunchedEffect(draft.action.isSpecial) { if (!draft.action.isSpecial) specialDetails = false }
+    fun switchToSpecial(type: String) {
+        val slideStickAllowed = specialSlideStickAllowed(element, click)
+        val targetType = type.takeIf {
+            (it != "slide-stick" || slideStickAllowed) &&
+                (it != "virtual-menu" || element != null)
+        } ?: "touch-hold-left"
+        draft.switch(targetType) {
+            when (targetType) {
+                "slide-stick" -> InputAction.SlideStick()
+                "gesture-drag-override" -> InputAction.GestureDragOverride(
+                    trigger = if (slideStickAllowed) GestureDragTrigger.HOLD else GestureDragTrigger.TOGGLE,
+                )
+                "virtual-menu" -> InputAction.VirtualMenu(
+                    menuId = VirtualMenus.read(context).firstOrNull()?.id.orEmpty(),
+                    trigger = if (slideStickAllowed) VirtualMenuTrigger.HOLD_SLIDE_RELEASE else VirtualMenuTrigger.TAP_TOGGLE,
+                )
+                else -> InputAction.TouchHoldLeft()
+            }
+        }
+    }
     val nativeOptions = remember(control, element, nativeTargets, click) {
         (listOf(InputAction.Native()) + if (nativeTargets) InputControl.entries.map { InputAction.Native(it) } else emptyList())
             .filter { it.validAs(control, element, click) }
@@ -99,18 +120,7 @@ internal fun InputActionFields(
             when (it) {
                 0 -> draft.switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
                 1 -> draft.switch(draft.localType) { InputAction.Keys(listOf(28)) }
-                2 -> {
-                    val targetType = draft.specialType.takeIf { type -> type != "slide-stick" || specialSlideStickAllowed(element, click) } ?: "touch-hold-left"
-                    draft.switch(targetType) {
-                        when (targetType) {
-                            "slide-stick" -> InputAction.SlideStick()
-                            "gesture-drag-override" -> InputAction.GestureDragOverride(
-                                trigger = if (specialSlideStickAllowed(element, click)) GestureDragTrigger.HOLD else GestureDragTrigger.TOGGLE,
-                            )
-                            else -> InputAction.TouchHoldLeft()
-                        }
-                    }
-                }
+                2 -> switchToSpecial(draft.specialType)
                 3 -> draft.switch("disabled") { InputAction.Disabled }
             }
         }
@@ -140,17 +150,7 @@ internal fun InputActionFields(
             SpecialActionFields(
                 host, control, element, click, draft.action,
                 onActionChange = { draft.action = it },
-                onSwitchSpecial = { type ->
-                    draft.switch(type) {
-                        when (type) {
-                            "slide-stick" -> InputAction.SlideStick()
-                            "gesture-drag-override" -> InputAction.GestureDragOverride(
-                                trigger = if (specialSlideStickAllowed(element, click)) GestureDragTrigger.HOLD else GestureDragTrigger.TOGGLE,
-                            )
-                            else -> InputAction.TouchHoldLeft()
-                        }
-                    }
-                },
+                onSwitchSpecial = ::switchToSpecial,
                 onOpenDetails = {
                     host.open = null
                     specialDetails = true

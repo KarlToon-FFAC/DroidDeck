@@ -40,6 +40,12 @@ internal fun actionLabel(action: InputAction): String {
             }
             "${stringResource(R.string.input_special_gesture_drag_override)} · ${stringResource(shortTarget)}"
         }
+        is InputAction.VirtualMenu -> {
+            val menus by rememberVirtualMenus()
+            val name = menus.firstOrNull { it.id == action.menuId }?.name
+            if (name != null) "${stringResource(R.string.input_virtual_menu_short)} · $name"
+            else stringResource(R.string.input_special_virtual_menu)
+        }
     }
 }
 

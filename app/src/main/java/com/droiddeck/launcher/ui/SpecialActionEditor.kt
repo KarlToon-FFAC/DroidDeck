@@ -35,6 +35,10 @@ import com.droiddeck.launcher.input.SlideStickTarget
 import com.droiddeck.launcher.input.SlideStickTrigger
 import com.droiddeck.launcher.input.TouchHoldDragMode
 import com.droiddeck.launcher.input.TouchHoldTrigger
+import com.droiddeck.launcher.input.VirtualMenuPosition
+import com.droiddeck.launcher.input.VirtualMenuStyle
+import com.droiddeck.launcher.input.VirtualMenuTrigger
+import com.droiddeck.launcher.input.VirtualMenus
 import com.droiddeck.launcher.input.dpadPiece
 import com.droiddeck.launcher.input.pcKeyLabel
 import kotlin.math.roundToInt
@@ -59,13 +63,16 @@ internal fun SpecialActionFields(
         add("touch-hold-left" to stringResource(R.string.input_special_touch_hold_left))
         if (slideStickAllowed) add("slide-stick" to stringResource(R.string.input_special_slide_stick))
         add("gesture-drag-override" to stringResource(R.string.input_special_gesture_drag_override))
+        if (element != null) add("virtual-menu" to stringResource(R.string.input_special_virtual_menu))
     }
     val currentType = when (action) {
         is InputAction.SlideStick -> "slide-stick"
         is InputAction.GestureDragOverride -> "gesture-drag-override"
+        is InputAction.VirtualMenu -> "virtual-menu"
         else -> "touch-hold-left"
     }
     var holdKeysOpen by remember { mutableStateOf(false) }
+    var manageMenusOpen by remember { mutableStateOf(false) }
 
     SettingsGroup(stringResource(R.string.input_special_section)) {
         ChoiceRow(
@@ -74,12 +81,17 @@ internal fun SpecialActionFields(
             null,
             specialTypes,
             currentType,
-        ) { onSwitchSpecial(it) }
+        ) {
+            holdKeysOpen = false
+            manageMenusOpen = false
+            onSwitchSpecial(it)
+        }
         Text(
             stringResource(
                 when (action) {
                     is InputAction.SlideStick -> R.string.input_special_slide_stick_hint
                     is InputAction.GestureDragOverride -> R.string.input_special_gesture_drag_override_hint
+                    is InputAction.VirtualMenu -> R.string.input_special_virtual_menu_hint
                     else -> R.string.input_special_touch_hold_left_hint
                 },
             ),
@@ -283,6 +295,68 @@ internal fun SpecialActionFields(
                     modifier = Modifier.testTag("special-detail-open"),
                 )
             }
+            is InputAction.VirtualMenu -> {
+                val menus by rememberVirtualMenus()
+                val noneLabel = stringResource(R.string.input_virtual_menu_none)
+                val missingLabel = stringResource(R.string.input_virtual_menu_missing)
+                val radialLabel = stringResource(R.string.input_virtual_menu_style_radial)
+                val gridLabel = stringResource(R.string.input_virtual_menu_style_grid)
+                val menuOptions = buildList {
+                    if (action.menuId.isEmpty()) add("" to noneLabel)
+                    else if (menus.none { it.id == action.menuId }) add(action.menuId to missingLabel)
+                    for (menu in menus) {
+                        val styleShort = if (menu.style == VirtualMenuStyle.RADIAL) radialLabel else gridLabel
+                        add(menu.id to "${menu.name} ($styleShort · ${menu.items.size})")
+                    }
+                }
+                ChoiceRow(
+                    host, "virtual-menu-pick",
+                    stringResource(R.string.input_virtual_menu_select),
+                    null,
+                    menuOptions,
+                    action.menuId,
+                ) { onActionChange(action.copy(menuId = it)) }
+                ActionRow(
+                    stringResource(R.string.input_virtual_menu_manage),
+                    if (menus.isEmpty()) stringResource(R.string.input_virtual_menus_empty) else stringResource(R.string.input_virtual_menus_count, menus.size),
+                    stringResource(R.string.ctrl_edit),
+                    { manageMenusOpen = true },
+                    modifier = Modifier.testTag("virtual-menu-manage-open"),
+                )
+                val triggerOptions = buildList {
+                    if (slideStickAllowed) add(VirtualMenuTrigger.HOLD_SLIDE_RELEASE to R.string.input_virtual_menu_trigger_hold)
+                    add(VirtualMenuTrigger.TAP_TOGGLE to R.string.input_virtual_menu_trigger_tap)
+                }.map { (trigger, res) -> trigger to stringResource(res) }
+                ChoiceRow(
+                    host, "virtual-menu-trigger",
+                    stringResource(R.string.input_virtual_menu_trigger),
+                    null,
+                    triggerOptions,
+                    action.trigger,
+                ) { onActionChange(action.copy(trigger = it)) }
+                val triggerHint = when (action.trigger) {
+                    VirtualMenuTrigger.HOLD_SLIDE_RELEASE -> R.string.input_virtual_menu_trigger_hold_hint
+                    VirtualMenuTrigger.TAP_TOGGLE -> R.string.input_virtual_menu_trigger_tap_hint
+                }
+                Text(
+                    stringResource(triggerHint),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ActionRow(
+                    stringResource(R.string.input_special_detail),
+                    stringResource(
+                        R.string.input_virtual_menu_summary,
+                        (action.sizeScale * 100f).roundToInt(),
+                        action.opacityPercent,
+                        action.deadZonePercent,
+                    ),
+                    stringResource(R.string.input_special_configure),
+                    onOpenDetails,
+                    modifier = Modifier.testTag("special-detail-open"),
+                )
+            }
             else -> Unit
         }
     }
@@ -304,6 +378,22 @@ internal fun SpecialActionFields(
                     ),
                 )
                 holdKeysOpen = false
+            },
+        )
+    }
+
+    if (manageMenusOpen && action is InputAction.VirtualMenu) {
+        VirtualMenuManagerDialog(
+            onDismiss = {
+                manageMenusOpen = false
+                val latest = VirtualMenus.read(context)
+                if ((action.menuId.isEmpty() || latest.none { it.id == action.menuId }) && latest.size == 1) {
+                    onActionChange(action.copy(menuId = latest.first().id))
+                }
+            },
+            onSelectMenu = { id ->
+                onActionChange(action.copy(menuId = id))
+                manageMenusOpen = false
             },
         )
     }
@@ -335,6 +425,7 @@ internal fun SpecialActionDetailPane(
                     when (action) {
                         is InputAction.SlideStick -> R.string.input_special_slide_stick
                         is InputAction.GestureDragOverride -> R.string.input_special_gesture_drag_override
+                        is InputAction.VirtualMenu -> R.string.input_special_virtual_menu
                         else -> R.string.input_special_touch_hold_left
                     },
                 ),
@@ -479,6 +570,75 @@ internal fun SpecialActionDetailPane(
                             action.copy(
                                 movement = GestureDragMovement.FOLLOW,
                                 applyToLongPress = true,
+                                highlightActive = true,
+                            ),
+                        )
+                    }
+                }
+            }
+            is InputAction.VirtualMenu -> {
+                ChoiceRow(
+                    host, "virtual-menu-position",
+                    stringResource(R.string.input_virtual_menu_position),
+                    null,
+                    listOf(
+                        VirtualMenuPosition.AT_BUTTON to stringResource(R.string.input_virtual_menu_position_button),
+                        VirtualMenuPosition.SCREEN_CENTER to stringResource(R.string.input_virtual_menu_position_center),
+                    ),
+                    action.position,
+                ) { onActionChange(action.copy(position = it)) }
+                SliderRow(
+                    stringResource(R.string.input_virtual_menu_scale),
+                    stringResource(R.string.input_virtual_menu_scale_hint),
+                    (action.sizeScale * 100f).roundToInt().coerceIn(70, 160),
+                    70..160,
+                    step = 10,
+                    format = { "$it%" },
+                    modifier = Modifier.testTag("virtual-menu-scale"),
+                ) { onActionChange(action.copy(sizeScale = it / 100f)) }
+                SliderRow(
+                    stringResource(R.string.input_virtual_menu_deadzone),
+                    stringResource(R.string.input_virtual_menu_deadzone_hint),
+                    action.deadZonePercent.coerceIn(10, 40),
+                    10..40,
+                    step = 2,
+                    format = { "$it%" },
+                    modifier = Modifier.testTag("virtual-menu-deadzone"),
+                ) { onActionChange(action.copy(deadZonePercent = it)) }
+                SliderRow(
+                    stringResource(R.string.input_virtual_menu_opacity),
+                    stringResource(R.string.input_virtual_menu_opacity_hint),
+                    action.opacityPercent.coerceIn(40, 100),
+                    40..100,
+                    step = 5,
+                    format = { "$it%" },
+                    modifier = Modifier.testTag("virtual-menu-opacity"),
+                ) { onActionChange(action.copy(opacityPercent = it)) }
+                ToggleRow(
+                    host, "virtual-menu-close-on-trigger",
+                    stringResource(R.string.input_virtual_menu_close_on_trigger),
+                    stringResource(R.string.input_virtual_menu_close_on_trigger_hint),
+                    action.closeOnTrigger,
+                ) { onActionChange(action.copy(closeOnTrigger = it)) }
+                ToggleRow(
+                    host, "virtual-menu-highlight",
+                    stringResource(R.string.input_virtual_menu_highlight),
+                    stringResource(R.string.input_virtual_menu_highlight_hint),
+                    action.highlightActive,
+                ) { onActionChange(action.copy(highlightActive = it)) }
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    SecondaryButton(
+                        stringResource(R.string.input_special_reset_defaults),
+                        compact = true,
+                        modifier = Modifier.testTag("special-detail-reset"),
+                    ) {
+                        onActionChange(
+                            action.copy(
+                                position = VirtualMenuPosition.AT_BUTTON,
+                                sizeScale = 1.0f,
+                                deadZonePercent = VirtualMenus.DEFAULT_DEADZONE_PERCENT,
+                                opacityPercent = VirtualMenus.DEFAULT_OPACITY_PERCENT,
+                                closeOnTrigger = true,
                                 highlightActive = true,
                             ),
                         )

@@ -113,10 +113,21 @@ sealed interface InputAction {
         val showIndicator: Boolean = true,
         val trigger: SlideStickTrigger = SlideStickTrigger.ON_RELEASE,
     ) : InputAction
+    data class VirtualMenu(
+        val menuId: String = "",
+        val trigger: VirtualMenuTrigger = VirtualMenuTrigger.HOLD_SLIDE_RELEASE,
+        val position: VirtualMenuPosition = VirtualMenuPosition.AT_BUTTON,
+        val sizeScale: Float = 1.0f,
+        val deadZonePercent: Int = VirtualMenus.DEFAULT_DEADZONE_PERCENT,
+        val opacityPercent: Int = VirtualMenus.DEFAULT_OPACITY_PERCENT,
+        val closeOnTrigger: Boolean = true,
+        val highlightActive: Boolean = true,
+    ) : InputAction
 }
 
 val InputAction.isSpecial: Boolean
-    get() = this is InputAction.TouchHoldLeft || this is InputAction.SlideStick || this is InputAction.GestureDragOverride
+    get() = this is InputAction.TouchHoldLeft || this is InputAction.SlideStick ||
+        this is InputAction.GestureDragOverride || this is InputAction.VirtualMenu
 
 data class InputProfile(
     val id: String,
@@ -193,6 +204,7 @@ internal fun InputAction.validForClick(): Boolean = when (this) {
     is InputAction.SlideStick -> false
     is InputAction.TouchHoldLeft -> trigger != TouchHoldTrigger.HOLD_DRAG && validFor(InputControl.A)
     is InputAction.GestureDragOverride -> trigger != GestureDragTrigger.HOLD && validFor(InputControl.A)
+    is InputAction.VirtualMenu -> trigger == VirtualMenuTrigger.TAP_TOGGLE && validFor(InputControl.A)
     else -> validFor(InputControl.A)
 }
 
@@ -215,5 +227,8 @@ internal fun InputAction.validFor(control: InputControl): Boolean = when (this) 
     is InputAction.GestureDragOverride -> control.dimensions == 1
     is InputAction.SlideStick -> control.dimensions == 1 && target != SlideStickTarget.NONE && releaseHoldMs in 0..250 &&
         deadZonePercent in 0..35 && radiusScale.isFinite() && radiusScale in 0.6f..2.0f && holdAction.validFor(control)
+    is InputAction.VirtualMenu -> control.dimensions == 1 && menuId.length <= 128 &&
+        sizeScale.isFinite() && sizeScale in 0.7f..1.6f &&
+        deadZonePercent in 10..40 && opacityPercent in 40..100
     else -> true
 }

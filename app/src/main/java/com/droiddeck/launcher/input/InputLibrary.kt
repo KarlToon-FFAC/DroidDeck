@@ -533,6 +533,11 @@ internal fun InputAction.validFor(element: InputSurfaceElement): Boolean = when 
     } else {
         element.control.dimensions == 1 && validFor(element.control)
     }
+    this is InputAction.VirtualMenu -> if (trigger == VirtualMenuTrigger.HOLD_SLIDE_RELEASE) {
+        (element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER) && validFor(element.control)
+    } else {
+        element.control.dimensions == 1 && validFor(element.control)
+    }
     this !is InputAction.Native -> validFor(element.control)
     element.id.startsWith("legacy:") && element.kind == InputElementKind.BUTTON && target in setOf(InputControl.L3, InputControl.R3) -> true
     element.id.startsWith("legacy:") -> validFor(element.control)

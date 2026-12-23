@@ -5952,7 +5952,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val usesPointer: (InputAction) -> Boolean = {
             it is InputAction.Pointer || it is InputAction.MouseButton || it is InputAction.Scroll ||
                 it is InputAction.TouchHoldLeft || it is InputAction.GestureDragOverride ||
-                (it is InputAction.SlideStick && it.holdAction is com.droiddeck.launcher.input.SlideStickHoldAction.MouseButton)
+                (it is InputAction.SlideStick && it.holdAction is com.droiddeck.launcher.input.SlideStickHoldAction.MouseButton) ||
+                (it is InputAction.VirtualMenu && com.droiddeck.launcher.input.VirtualMenus.menuUsesPointer(this, it.menuId))
         }
         inputUsesPointer = inputProfile.bindings.values.any { bindings -> bindings.values.any(usesPointer) } ||
             inputProfile.elements.values.any { bindings -> bindings.values.any(usesPointer) } ||

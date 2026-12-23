@@ -35,9 +35,15 @@ import com.droiddeck.launcher.input.SlideStickTarget
 import com.droiddeck.launcher.input.SlideStickTrigger
 import com.droiddeck.launcher.input.TouchHoldDragMode
 import com.droiddeck.launcher.input.TouchHoldTrigger
+import com.droiddeck.launcher.input.VirtualMenuPosition
+import com.droiddeck.launcher.input.VirtualMenuTemplate
+import com.droiddeck.launcher.input.VirtualMenuTrigger
+import com.droiddeck.launcher.input.VirtualMenus
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +58,14 @@ import org.robolectric.annotation.GraphicsMode
 class SpecialActionEditorTest {
     @get:Rule val compose = createRobolectricComposeRule()
     private val context get() = RuntimeEnvironment.getApplication()
+
+    @Before fun resetVirtualMenusBefore() {
+        VirtualMenus.resetAll(context)
+    }
+
+    @After fun resetVirtualMenusAfter() {
+        VirtualMenus.resetAll(context)
+    }
 
     private val buttonElement = InputSurfaceElement(
         control = InputControl.A,
@@ -466,11 +480,131 @@ class SpecialActionEditorTest {
         }
     }
 
+    @Test fun virtualMenuButtonElementDefaultsToHoldSlideRelease() {
+        val buttonDraft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.A, buttonDraft, buttonElement)
+
+        routeTab(context.getString(R.string.flow_route_special)).performClick()
+        pickChoice("special-type", context.getString(R.string.input_special_virtual_menu))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.VirtualMenu(menuId = "", trigger = VirtualMenuTrigger.HOLD_SLIDE_RELEASE),
+                buttonDraft.action,
+            )
+        }
+    }
+
+    @Test fun virtualMenuClickElementDefaultsToTapToggleAndHidesHoldOption() {
+        val clickDraft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.L3, clickDraft, stickElement, click = true)
+
+        routeTab(context.getString(R.string.flow_route_special)).performClick()
+        pickChoice("special-type", context.getString(R.string.input_special_virtual_menu))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.VirtualMenu(menuId = "", trigger = VirtualMenuTrigger.TAP_TOGGLE),
+                clickDraft.action,
+            )
+        }
+
+        compose.onNodeWithTag("setting-virtual-menu-trigger").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.input_virtual_menu_trigger_hold), substring = false)
+            .assertDoesNotExist()
+    }
+
+    @Test fun virtualMenuLevelTwoAndDetailPaneEditAndResetPreserveMenuAndTrigger() {
+        val firstMenu = VirtualMenus.createFromTemplate(VirtualMenuTemplate.RADIAL_NUMBERS_6, "Quick wheel")
+        val secondMenu = VirtualMenus.createFromTemplate(VirtualMenuTemplate.GRID_NUMBERS_9, "Skill grid")
+        VirtualMenus.upsert(context, firstMenu)
+        VirtualMenus.upsert(context, secondMenu)
+
+        val draft = InputActionDraft(InputAction.Native())
+        setActionFields(InputControl.A, draft, buttonElement)
+
+        routeTab(context.getString(R.string.flow_route_special)).performClick()
+        pickChoice("special-type", context.getString(R.string.input_special_virtual_menu))
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.VirtualMenu(menuId = firstMenu.id, trigger = VirtualMenuTrigger.HOLD_SLIDE_RELEASE),
+                draft.action,
+            )
+        }
+
+        val gridLabel = context.getString(R.string.input_virtual_menu_style_grid)
+        pickChoice("virtual-menu-pick", "${secondMenu.name} ($gridLabel · ${secondMenu.items.size})")
+        compose.runOnIdle {
+            assertEquals(secondMenu.id, (draft.action as InputAction.VirtualMenu).menuId)
+        }
+
+        pickChoice("virtual-menu-trigger", context.getString(R.string.input_virtual_menu_trigger_tap))
+        compose.runOnIdle {
+            assertEquals(VirtualMenuTrigger.TAP_TOGGLE, (draft.action as InputAction.VirtualMenu).trigger)
+        }
+
+        pickChoice("virtual-menu-trigger", context.getString(R.string.input_virtual_menu_trigger_hold))
+        compose.runOnIdle {
+            assertEquals(VirtualMenuTrigger.HOLD_SLIDE_RELEASE, (draft.action as InputAction.VirtualMenu).trigger)
+        }
+
+        pickChoice("virtual-menu-trigger", context.getString(R.string.input_virtual_menu_trigger_tap))
+        compose.onNodeWithTag("special-detail-open").performScrollTo().performClick()
+        compose.onNodeWithTag("special-detail-back").performScrollTo().assertIsDisplayed()
+
+        pickChoice("virtual-menu-position", context.getString(R.string.input_virtual_menu_position_center))
+        compose.onNodeWithTag("virtual-menu-scale").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(130f) }
+        compose.onNodeWithTag("virtual-menu-deadzone").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(30f) }
+        compose.onNodeWithTag("virtual-menu-opacity").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(65f) }
+        compose.onNodeWithTag("setting-virtual-menu-close-on-trigger").performScrollTo().performClick()
+        compose.onNodeWithTag("setting-virtual-menu-highlight").performScrollTo().performClick()
+
+        compose.runOnIdle {
+            val updated = draft.action as InputAction.VirtualMenu
+            assertEquals(secondMenu.id, updated.menuId)
+            assertEquals(VirtualMenuTrigger.TAP_TOGGLE, updated.trigger)
+            assertEquals(VirtualMenuPosition.SCREEN_CENTER, updated.position)
+            assertEquals(1.3f, updated.sizeScale, 0.0001f)
+            assertEquals(30, updated.deadZonePercent)
+            assertEquals(65, updated.opacityPercent)
+            assertFalse(updated.closeOnTrigger)
+            assertFalse(updated.highlightActive)
+        }
+
+        compose.onNodeWithTag("special-detail-reset").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                InputAction.VirtualMenu(
+                    menuId = secondMenu.id,
+                    trigger = VirtualMenuTrigger.TAP_TOGGLE,
+                    position = VirtualMenuPosition.AT_BUTTON,
+                    sizeScale = 1.0f,
+                    deadZonePercent = VirtualMenus.DEFAULT_DEADZONE_PERCENT,
+                    opacityPercent = VirtualMenus.DEFAULT_OPACITY_PERCENT,
+                    closeOnTrigger = true,
+                    highlightActive = true,
+                ),
+                draft.action,
+            )
+        }
+    }
+
+    @Test fun virtualMenuOptionIsHiddenWhenNoElementIsProvided() {
+        val draft = InputActionDraft(InputAction.TouchHoldLeft())
+        setActionFields(InputControl.A, draft, element = null)
+
+        compose.onNodeWithTag("setting-special-type").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.input_special_virtual_menu), substring = false)
+            .assertDoesNotExist()
+    }
+
     private fun setActionFields(
         control: InputControl,
         draft: InputActionDraft,
         element: InputSurfaceElement?,
         width: Dp = 600.dp,
+        click: Boolean = false,
     ) {
         compose.setContent {
             DroidDeckTheme {
@@ -478,7 +612,7 @@ class SpecialActionEditorTest {
                     CompositionLocalProvider(LocalCompactSettings provides true, LocalNarrowPane provides false) {
                         val host = rememberMenuHost()
                         Column(Modifier.width(width).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                            InputActionFields(host, control, draft, element)
+                            InputActionFields(host, control, draft, element, click = click)
                         }
                     }
                 }

@@ -610,9 +610,11 @@ private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement
 private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () -> Unit) {
     val context = LocalContext.current
     val host = rememberMenuHost()
+    var virtualMenusOpen by remember { mutableStateOf(false) }
     FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SecondaryButton(stringResource(R.string.common_cancel), compact = true, onClick = onLeave)
         SecondaryButton(stringResource(R.string.input_editor_add), enabled = draft.elements.size < 64, compact = true) { draft.adding = true }
+        SecondaryButton(stringResource(R.string.input_virtual_menus), compact = true, modifier = Modifier.testTag("editor-virtual-menus")) { virtualMenusOpen = true }
         SecondaryButton(stringResource(R.string.input_editor_undo), enabled = draft.history.isNotEmpty(), compact = true) { draft.undo() }
         if (draft.defaults != null) SecondaryButton(stringResource(R.string.input_reset_positions), enabled = draft.positioned != null, compact = true) { draft.resetPositions(context) }
         PrimaryButton(stringResource(R.string.input_editor_done), compact = true, onClick = onSave)
@@ -632,6 +634,7 @@ private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () 
             draft.checkpoint(); draft.hidden = if (shown) draft.hidden - button else draft.hidden + button
         }
     }
+    if (virtualMenusOpen) VirtualMenuManagerDialog(onDismiss = { virtualMenusOpen = false })
 }
 
 @OptIn(ExperimentalLayoutApi::class)
