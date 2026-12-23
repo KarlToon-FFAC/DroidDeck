@@ -88,6 +88,7 @@ object InputProfiles {
     fun resetAll(context: Context) {
         prefs(context).edit().clear().putBoolean("migrated", true).apply()
         InputSurfaceLayout.resetAll(context)
+        VirtualMenus.resetAll(context)
     }
 
     private fun migrate(context: Context) {
@@ -163,6 +164,17 @@ object InputProfiles {
                 put("showIndicator", action.showIndicator)
                 put("trigger", action.trigger.key)
             }
+            is InputAction.VirtualMenu -> {
+                put("type", "virtual-menu")
+                put("menuId", action.menuId)
+                put("trigger", action.trigger.key)
+                put("position", action.position.key)
+                put("sizeScale", action.sizeScale.toDouble())
+                put("deadZonePercent", action.deadZonePercent)
+                put("opacityPercent", action.opacityPercent)
+                put("closeOnTrigger", action.closeOnTrigger)
+                put("highlightActive", action.highlightActive)
+            }
         }
     }
 
@@ -222,6 +234,16 @@ object InputProfiles {
                     trigger = SlideStickTrigger.fromKey(json.optString("trigger", "")),
                 )
             }
+            "virtual-menu" -> InputAction.VirtualMenu(
+                menuId = if (json.isNull("menuId")) "" else json.optString("menuId", ""),
+                trigger = VirtualMenuTrigger.fromKey(if (json.isNull("trigger")) null else json.optString("trigger", "")),
+                position = VirtualMenuPosition.fromKey(if (json.isNull("position")) null else json.optString("position", "")),
+                sizeScale = json.optDouble("sizeScale", 1.0).toFloat(),
+                deadZonePercent = json.optInt("deadZonePercent", VirtualMenus.DEFAULT_DEADZONE_PERCENT),
+                opacityPercent = json.optInt("opacityPercent", VirtualMenus.DEFAULT_OPACITY_PERCENT),
+                closeOnTrigger = json.optBoolean("closeOnTrigger", true),
+                highlightActive = json.optBoolean("highlightActive", true),
+            )
             else -> null
         }
     }.getOrNull()

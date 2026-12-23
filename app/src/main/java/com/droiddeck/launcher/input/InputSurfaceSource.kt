@@ -55,7 +55,7 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
 
     private val pulses get() = route?.action !is InputAction.Command && route?.action !is InputAction.Disabled &&
         route?.action !is InputAction.TouchHoldLeft && route?.action !is InputAction.SlideStick &&
-        route?.action !is InputAction.GestureDragOverride
+        route?.action !is InputAction.GestureDragOverride && route?.action !is InputAction.VirtualMenu
     private var turboHeld = false
     private var turboOn = false
     private var turboY = 0f

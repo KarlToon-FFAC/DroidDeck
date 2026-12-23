@@ -65,7 +65,7 @@ private fun InputSettingsPane(onBack: () -> Unit, onChanged: () -> Unit) {
     }
 }
 
-private enum class InputPage { HOME, PROFILE, BUTTONS, SOURCE, LAYOUTS, REUSE }
+private enum class InputPage { HOME, PROFILE, BUTTONS, SOURCE, LAYOUTS, REUSE, VIRTUAL_MENUS }
 private data class InputBindingEdit(val preset: String, val control: InputControl, val element: InputSurfaceElement? = null, val key: PhysicalInputKey? = null, val click: Boolean = false)
 private data class InputNameRequest(val title: Int, val initial: String, val sources: List<Pair<String, String>> = emptyList(),
     val source: String = "", val offerSharing: Boolean = false, val save: (String, String, Boolean) -> Unit)
@@ -101,6 +101,12 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val controller = rememberControllerSettings()
+    val currentOnChanged by rememberUpdatedState(onChanged)
+    DisposableEffect(Unit) {
+        val listener = { currentOnChanged() }
+        VirtualMenus.addListener(listener)
+        onDispose { VirtualMenus.removeListener(listener) }
+    }
     fun update(change: (InputLibrary) -> InputLibrary): Boolean = runCatching { InputLibraries.update(context, change) }
         .onSuccess { library = it; onChanged() }.onFailure { error = it.message ?: context.getString(R.string.input_save_failed) }.isSuccess
     fun go(next: InputPage) { page = next; host.open = null }
@@ -108,7 +114,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
         when {
             edit != null -> edit = null
             page == InputPage.HOME -> onBack()
-            page == InputPage.PROFILE -> go(InputPage.HOME)
+            page == InputPage.PROFILE || page == InputPage.VIRTUAL_MENUS -> go(InputPage.HOME)
             page == InputPage.SOURCE && role == InputRole.PHYSICAL -> go(InputPage.BUTTONS)
             page == InputPage.SOURCE || page == InputPage.BUTTONS -> go(InputPage.PROFILE)
             else -> go(InputPage.SOURCE)
@@ -200,11 +206,14 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
     } else if (!surface && page == InputPage.BUTTONS) {
         InputButtonsPane(profile.binding(InputRole.PHYSICAL), profileLabel(context, profile), null, onBack = ::back, onChanged = { library = InputLibraries.read(context); onChanged() },
             onMore = { role = InputRole.PHYSICAL; bindingsTab = 2; go(InputPage.SOURCE) })
+    } else if (!surface && page == InputPage.VIRTUAL_MENUS) {
+        VirtualMenuManagerContent(host, onBack = ::back)
     } else if (!surface) key(page, profileId, role) {
         SettingsPage(host, title = when (page) {
             InputPage.HOME -> if (embedded) null else stringResource(R.string.setup_controller)
             InputPage.PROFILE -> profileLabel(context, profile)
             InputPage.BUTTONS -> stringResource(R.string.flow_buttons)
+            InputPage.VIRTUAL_MENUS -> stringResource(R.string.input_virtual_menus)
             InputPage.SOURCE -> roleLabel(role)
             InputPage.LAYOUTS -> stringResource(R.string.input_saved_layouts)
             InputPage.REUSE -> stringResource(R.string.input_use_settings_from)
@@ -285,6 +294,13 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             touch = ControllerPrefs.read(context)
                             onChanged()
                         }
+                        val virtualMenus by rememberVirtualMenus()
+                        InputNavigationRow(
+                            stringResource(R.string.input_virtual_menus),
+                            if (virtualMenus.isEmpty()) stringResource(R.string.input_virtual_menus_empty)
+                            else stringResource(R.string.input_virtual_menus_count, virtualMenus.size),
+                            Modifier.testTag("input-virtual-menus"),
+                        ) { go(InputPage.VIRTUAL_MENUS) }
                     }
                     SettingsGroup(stringResource(R.string.input_device_settings)) {
                         ToggleRow(host, "controller-rumble", stringResource(R.string.ctrl_rumble), null, controller.rumble) { ControllerPrefs.setRumble(context, it); onChanged() }
@@ -452,7 +468,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     }
 
                 }
-                InputPage.BUTTONS -> Unit
+                InputPage.BUTTONS, InputPage.VIRTUAL_MENUS -> Unit
                 InputPage.REUSE -> {
                     InputHint(stringResource(R.string.input_reuse_explanation, roleLabel(role)))
                     SettingsGroup(stringResource(R.string.input_profiles)) {
