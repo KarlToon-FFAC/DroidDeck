@@ -299,6 +299,10 @@ class DrawerActions(
     val onIntegerScaling: (Boolean) -> Unit = {},
     val picturePosition: String = "center",
     val onPicturePosition: (String) -> Unit = {},
+    val pictureAutoSafeArea: Boolean = false,
+    val onPictureAutoSafeArea: (Boolean) -> Unit = {},
+    val pictureMargins: com.droiddeck.launcher.session.PictureMargins = com.droiddeck.launcher.session.PictureMargins(),
+    val onPictureMargins: (com.droiddeck.launcher.session.PictureMargins) -> Unit = {},
     val gameZoomAvailable: Boolean = false,
     val gameZoom: Float = 1.0f,
     val onGameZoom: (Float) -> Unit = {},
@@ -364,6 +368,7 @@ class DrawerActions(
     val onControllerSize: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
     val onControllerHaptics: (Int) -> Unit = {},
+    val onShowControlsToggle: (Boolean) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val airTriggers: AirTriggerMenu? = null,
     val onAirTriggers: (Boolean) -> Unit = {},
@@ -883,6 +888,14 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 modifier = track("controller-haptics").testTag("controller-haptics"),
                 onChange = a.onControllerHaptics,
             )
+            ToggleRow(
+                host, "controls-toggle-button",
+                stringResource(R.string.ctrl_show_toggle_button),
+                stringResource(R.string.ctrl_show_toggle_button_hint),
+                it.showControlsToggle,
+                chipModifier = track("controls-toggle-button").testTag("controls-toggle-button"),
+                onChange = a.onShowControlsToggle,
+            )
         }
         a.adaptiveSticks?.let { adaptive ->
             ToggleRow(host, "adaptive-sticks", stringResource(R.string.ctrl_adaptive), null, adaptive,
@@ -1077,6 +1090,91 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
             FullscreenMode.entries.map { it to stringResource(it.label) }, a.fullscreenMode,
             chipModifier = track("session-fullscreen"), onPick = a.onFullscreenMode)
         if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
+    }
+    val m = a.pictureMargins
+    val marginSummary = when {
+        m.isZero -> null
+        !m.isSymmetric -> stringResource(R.string.display_margin_summary_custom)
+        m.horizontal > 0 && m.vertical > 0 -> stringResource(R.string.display_margin_summary_hv, m.horizontal, m.vertical)
+        m.horizontal > 0 -> stringResource(R.string.display_margin_summary_h, m.horizontal)
+        else -> stringResource(R.string.display_margin_summary_v, m.vertical)
+    }
+    val safeAreaSummary = summary(
+        if (a.pictureAutoSafeArea) stringResource(R.string.display_margin_summary_auto) else null,
+        marginSummary,
+    )
+    SettingsGroup(stringResource(R.string.display_safe_area), key = "display-safe-area", detail = safeAreaSummary) {
+        val off = stringResource(R.string.widgets_off)
+        val marginRange = 0..com.droiddeck.launcher.session.PictureMargins.MAX_PERCENT
+        ToggleRow(
+            host, "picture-auto-safe-area",
+            stringResource(R.string.display_auto_safe_area),
+            stringResource(R.string.display_auto_safe_area_hint),
+            a.pictureAutoSafeArea,
+            chipModifier = track("picture-auto-safe-area").testTag("picture-auto-safe-area"),
+            onChange = a.onPictureAutoSafeArea,
+        )
+        SliderRow(
+            stringResource(R.string.display_margin_horizontal),
+            stringResource(R.string.display_margin_horizontal_hint),
+            m.horizontal, marginRange, step = 1,
+            format = { if (it == 0) off else "$it%" },
+            modifier = track("picture-margin-horizontal").testTag("picture-margin-horizontal"),
+        ) { a.onPictureMargins(m.withHorizontal(it)) }
+        SliderRow(
+            stringResource(R.string.display_margin_vertical),
+            stringResource(R.string.display_margin_vertical_hint),
+            m.vertical, marginRange, step = 1,
+            format = { if (it == 0) off else "$it%" },
+            modifier = track("picture-margin-vertical").testTag("picture-margin-vertical"),
+        ) { a.onPictureMargins(m.withVertical(it)) }
+        var perEdgeOpen by remember { mutableStateOf(!m.isSymmetric) }
+        ActionRow(
+            stringResource(R.string.display_margin_per_edge),
+            stringResource(R.string.display_margin_per_edge_hint),
+            stringResource(if (perEdgeOpen) R.string.common_close else R.string.setup_expand_open),
+            onClick = { perEdgeOpen = !perEdgeOpen },
+            modifier = track("picture-margin-per-edge").testTag("picture-margin-per-edge"),
+            sideBySide = true,
+        )
+        if (perEdgeOpen) {
+            SliderRow(
+                stringResource(R.string.display_margin_left), null,
+                m.left, marginRange, step = 1,
+                format = { if (it == 0) off else "$it%" },
+                modifier = track("picture-margin-left").testTag("picture-margin-left"),
+            ) { a.onPictureMargins(m.copy(left = it)) }
+            SliderRow(
+                stringResource(R.string.display_margin_right), null,
+                m.right, marginRange, step = 1,
+                format = { if (it == 0) off else "$it%" },
+                modifier = track("picture-margin-right").testTag("picture-margin-right"),
+            ) { a.onPictureMargins(m.copy(right = it)) }
+            SliderRow(
+                stringResource(R.string.display_margin_top), null,
+                m.top, marginRange, step = 1,
+                format = { if (it == 0) off else "$it%" },
+                modifier = track("picture-margin-top").testTag("picture-margin-top"),
+            ) { a.onPictureMargins(m.copy(top = it)) }
+            SliderRow(
+                stringResource(R.string.display_margin_bottom), null,
+                m.bottom, marginRange, step = 1,
+                format = { if (it == 0) off else "$it%" },
+                modifier = track("picture-margin-bottom").testTag("picture-margin-bottom"),
+            ) { a.onPictureMargins(m.copy(bottom = it)) }
+        }
+        if (!m.isZero || a.pictureAutoSafeArea) {
+            ActionRow(
+                stringResource(R.string.display_margin_reset), null,
+                stringResource(R.string.ctrl_reset),
+                onClick = {
+                    a.onPictureAutoSafeArea(false)
+                    a.onPictureMargins(com.droiddeck.launcher.session.PictureMargins.ZERO)
+                },
+                modifier = track("picture-margin-reset").testTag("picture-margin-reset"),
+                sideBySide = true,
+            )
+        }
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)
     val integer = stringResource(if (a.integerScaling) R.string.display_scaling_integer else R.string.display_scaling_fit)

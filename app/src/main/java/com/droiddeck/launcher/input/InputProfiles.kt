@@ -129,6 +129,14 @@ object InputProfiles {
                 put("dragDeadzoneDp", action.dragDeadzoneDp)
                 put("highlightActive", action.highlightActive)
             }
+            is InputAction.GestureDragOverride -> {
+                put("type", "gesture-drag-override")
+                put("target", action.target.key)
+                put("trigger", action.trigger.key)
+                put("movement", action.movement.key)
+                put("applyToLongPress", action.applyToLongPress)
+                put("highlightActive", action.highlightActive)
+            }
             is InputAction.SlideStick -> {
                 put("type", "slide-stick")
                 put("target", action.target.key)
@@ -174,6 +182,13 @@ object InputProfiles {
                 sensitivity = json.optDouble("sensitivity", 1.0).toFloat(),
                 moveBeforePress = json.optBoolean("moveBeforePress", true),
                 dragDeadzoneDp = json.optInt("dragDeadzoneDp", 0),
+                highlightActive = json.optBoolean("highlightActive", true),
+            )
+            "gesture-drag-override" -> InputAction.GestureDragOverride(
+                target = GestureDragTarget.fromKey(json.optString("target", "")),
+                trigger = GestureDragTrigger.fromKey(json.optString("trigger", "")),
+                movement = GestureDragMovement.fromKey(json.optString("movement", "")),
+                applyToLongPress = json.optBoolean("applyToLongPress", true),
                 highlightActive = json.optBoolean("highlightActive", true),
             )
             "slide-stick" -> {

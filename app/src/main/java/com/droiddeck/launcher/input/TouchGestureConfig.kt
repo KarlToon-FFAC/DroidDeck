@@ -109,6 +109,7 @@ data class TouchGestureConfig(
         const val PAN_INVERTED_MIDDLE_MOUSE = "inverted_middle_mouse_pan"
         const val PAN_LEFT_CLICK_DRAG = "left_click_drag"
         const val PAN_RIGHT_CLICK_DRAG = "right_click_drag"
+        const val PAN_MIDDLE_CLICK_DRAG = "middle_click_drag"
         const val ZOOM_SCROLL_WHEEL = "scroll_wheel"
         const val ZOOM_PLUS_MINUS = "plus_minus"
         const val ZOOM_PAGE_UP_DOWN = "page_up_down"

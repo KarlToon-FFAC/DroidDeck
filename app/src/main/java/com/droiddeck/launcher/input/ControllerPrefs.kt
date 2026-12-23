@@ -60,6 +60,7 @@ object ControllerPrefs {
         val mapping: Map<String, String>,
         val deadZone: Int,
         val onScreenHaptics: Int = DEFAULT_ON_SCREEN_HAPTICS,
+        val showControlsToggle: Boolean = true,
     )
 
     internal fun prefs(context: Context) = context.getSharedPreferences("controller", Context.MODE_PRIVATE)
@@ -84,6 +85,7 @@ object ControllerPrefs {
             mapping = mappable.associate { (id, _) -> id to target(context, id) },
             deadZone = deadZone(context),
             onScreenHaptics = onScreenHaptics(context),
+            showControlsToggle = showControlsToggle(context),
         )
     }
 
@@ -122,6 +124,12 @@ object ControllerPrefs {
 
     fun setOnScreenHaptics(context: Context, percent: Int) {
         prefs(context).edit().putInt("onScreenHaptics", percent.coerceIn(onScreenHapticsRange)).apply()
+    }
+
+    fun showControlsToggle(context: Context): Boolean = prefs(context).getBoolean("showControlsToggle", true)
+
+    fun setShowControlsToggle(context: Context, shown: Boolean) {
+        prefs(context).edit().putBoolean("showControlsToggle", shown).apply()
     }
 
     fun setAdaptiveSticks(context: Context, on: Boolean) {

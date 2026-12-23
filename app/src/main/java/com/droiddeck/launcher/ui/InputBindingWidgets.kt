@@ -32,6 +32,14 @@ internal fun actionLabel(action: InputAction): String {
             },
         )
         is InputAction.SlideStick -> "${stringResource(R.string.input_special_slide_stick)} · ${stringResource(if (action.target == SlideStickTarget.LEFT) R.string.input_slide_stick_left else R.string.input_slide_stick_right)}"
+        is InputAction.GestureDragOverride -> {
+            val shortTarget = when (action.target) {
+                GestureDragTarget.MIDDLE -> R.string.input_gesture_drag_short_middle
+                GestureDragTarget.RIGHT -> R.string.input_gesture_drag_short_right
+                GestureDragTarget.LEFT -> R.string.input_gesture_drag_short_left
+            }
+            "${stringResource(R.string.input_special_gesture_drag_override)} · ${stringResource(shortTarget)}"
+        }
     }
 }
 

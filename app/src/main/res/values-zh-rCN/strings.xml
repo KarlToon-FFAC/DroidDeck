@@ -5134,4 +5134,25 @@
     <string name="touch_hold_left_hint">开启后，手指碰到游戏画面即按住鼠标左键，滑动可继续拖动光标或瞄准，手指抬起时松开。</string>
     <string name="touch_hold_left_action">触屏左键长按（切换）</string>
     <string name="touch_hold_left_action_hint">按下此按钮可开启或关闭“触屏即长按左键”，不会向游戏发送点击。</string>
+    <string name="display_safe_area">画面安全区域</string>
+    <string name="display_auto_safe_area">自动避开挖孔与圆角</string>
+    <string name="display_auto_safe_area_hint">自动将游戏画面缩进摄像头挖孔与屏幕圆角内，不影响虚拟按键摆放。</string>
+    <string name="display_margin_horizontal">左右内缩</string>
+    <string name="display_margin_horizontal_hint">将画面左右两端同步向内缩进（横竖屏分别保存）。</string>
+    <string name="display_margin_vertical">上下内缩</string>
+    <string name="display_margin_vertical_hint">将画面上下两端同步向内缩进（横竖屏分别保存）。</string>
+    <string name="display_margin_per_edge">四边独立微调</string>
+    <string name="display_margin_per_edge_hint">分别微调左、右、上、下四边内缩比例。</string>
+    <string name="display_margin_left">左边距</string>
+    <string name="display_margin_right">右边距</string>
+    <string name="display_margin_top">上边距</string>
+    <string name="display_margin_bottom">下边距</string>
+    <string name="display_margin_reset">重置边距</string>
+    <string name="display_margin_summary_auto">自动</string>
+    <string name="display_margin_summary_custom">自定义</string>
+    <string name="display_margin_summary_hv">左右 %1$d%% · 上下 %2$d%%</string>
+    <string name="display_margin_summary_h">左右 %1$d%%</string>
+    <string name="display_margin_summary_v">上下 %1$d%%</string>
+    <string name="ctrl_show_toggle_button">控件展开/收起按钮</string>
+    <string name="ctrl_show_toggle_button_hint">在左下角显示 +/− 按钮，点击可快速收起或展开虚拟控件。</string>
 </resources>

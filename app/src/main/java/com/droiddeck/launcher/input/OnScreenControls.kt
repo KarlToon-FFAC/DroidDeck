@@ -31,6 +31,10 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
         private set
     var isPinnedOnly = false
         private set
+    private var showQuickToggleState: Boolean = ControllerPrefs.showControlsToggle(context)
+    val showQuickToggle: Boolean get() = showQuickToggleState
+    @androidx.annotation.VisibleForTesting
+    internal val isQuickToggleVisible: Boolean get() = quickToggle.visibility == VISIBLE
     val hasPinned get() = layout?.elements?.any { it.alwaysShown } == true
     val inputSurface: com.droiddeck.launcher.ui.InputSurfaceView get() = surface
     var onTouchMiss: ((MotionEvent) -> Unit)?
@@ -77,6 +81,16 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
         render()
     }
 
+    fun setShowQuickToggle(shown: Boolean) {
+        if (showQuickToggle == shown) return
+        showQuickToggleState = shown
+        if (!shown && isQuickHidden) {
+            releaseAll()
+            isQuickHidden = false
+        }
+        render()
+    }
+
     private data class Placement(val layout: SavedInputLayout?, val width: Int, val height: Int, val safe: Rect, val buttonsOnly: Boolean,
         val kit: PadKit?, val optional: Pair<Boolean?, Boolean?>)
 
@@ -90,13 +104,14 @@ class OnScreenControls(context: Context, pad: PadBridge?, val dock: OnScreenLayo
     }
 
     private fun render() {
+        if (!showQuickToggle && isQuickHidden) isQuickHidden = false
         val elements = placed()
         surface.updateCustomLayout(when {
             isPinnedOnly -> elements.filter { it.alwaysShown }
             isQuickHidden -> elements.filter { it.id == "builtin:keyboard" || it.alwaysShown }
             else -> elements
         })
-        quickToggle.visibility = if (isButtonsOnly || isPinnedOnly || layout == null || dock != null) GONE else VISIBLE
+        quickToggle.visibility = if (!showQuickToggle || isButtonsOnly || isPinnedOnly || layout == null || dock != null) GONE else VISIBLE
         refreshAppearance()
     }
 

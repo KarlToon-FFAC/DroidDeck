@@ -1030,6 +1030,22 @@ object SessionPrefs {
         prefs(context).edit().putString(picturePositionKey(portrait), position).apply()
     }
 
+    private fun pictureMarginsKey(portrait: Boolean) =
+        if (portrait) "pictureMargins.portrait" else "pictureMargins.landscape"
+
+    fun pictureMargins(context: Context, portrait: Boolean): PictureMargins =
+        PictureMargins.parse(prefs(context).getString(pictureMarginsKey(portrait), null))
+
+    fun setPictureMargins(context: Context, portrait: Boolean, margins: PictureMargins) {
+        prefs(context).edit().putString(pictureMarginsKey(portrait), margins.clamped().encode()).apply()
+    }
+
+    fun pictureAutoSafeArea(context: Context): Boolean = prefs(context).getBoolean("pictureAutoSafeArea", false)
+
+    fun setPictureAutoSafeArea(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("pictureAutoSafeArea", on).apply()
+    }
+
     fun integerScaling(context: Context): Boolean =
         prefs(context).getBoolean("integerScaling", false)
 

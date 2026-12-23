@@ -16,15 +16,15 @@ import com.droiddeck.launcher.input.*
 internal class InputActionDraft(initial: InputAction) {
     var action by mutableStateOf(initial)
     private val drafts = mutableMapOf<String, InputAction>()
-    var specialType by mutableStateOf(typeOf(initial).takeIf { it == "touch-hold-left" || it == "slide-stick" } ?: "touch-hold-left")
+    var specialType by mutableStateOf(typeOf(initial).takeIf { it == "touch-hold-left" || it == "slide-stick" || it == "gesture-drag-override" } ?: "touch-hold-left")
         private set
-    var localType by mutableStateOf(typeOf(initial).takeUnless { it == "native" || it == "disabled" || it == "touch-hold-left" || it == "slide-stick" } ?: "keys")
+    var localType by mutableStateOf(typeOf(initial).takeUnless { it == "native" || it == "disabled" || it == "touch-hold-left" || it == "slide-stick" || it == "gesture-drag-override" } ?: "keys")
         private set
 
     fun switch(type: String, initial: () -> InputAction) {
         drafts[typeOf(action)] = action
         action = drafts[type] ?: initial()
-        if (type == "touch-hold-left" || type == "slide-stick") specialType = type
+        if (type == "touch-hold-left" || type == "slide-stick" || type == "gesture-drag-override") specialType = type
         else if (type != "native" && type != "disabled") localType = type
     }
 
@@ -34,7 +34,8 @@ internal class InputActionDraft(initial: InputAction) {
             is InputAction.MouseButton -> "mouse"; is InputAction.Command -> "command"
             is InputAction.Pointer -> "pointer"; is InputAction.Scroll -> "scroll"
             is InputAction.Directions -> "directions"; is InputAction.TouchHoldLeft -> "touch-hold-left"
-            is InputAction.SlideStick -> "slide-stick"; is InputAction.Keys -> "keys"
+            is InputAction.SlideStick -> "slide-stick"; is InputAction.GestureDragOverride -> "gesture-drag-override"
+            is InputAction.Keys -> "keys"
         }
     }
 }
@@ -98,7 +99,18 @@ internal fun InputActionFields(
             when (it) {
                 0 -> draft.switch("native") { nativeOptions.firstOrNull() ?: InputAction.Disabled }
                 1 -> draft.switch(draft.localType) { InputAction.Keys(listOf(28)) }
-                2 -> draft.switch(draft.specialType.takeIf { type -> type != "slide-stick" || specialSlideStickAllowed(element, click) } ?: "touch-hold-left") { InputAction.TouchHoldLeft() }
+                2 -> {
+                    val targetType = draft.specialType.takeIf { type -> type != "slide-stick" || specialSlideStickAllowed(element, click) } ?: "touch-hold-left"
+                    draft.switch(targetType) {
+                        when (targetType) {
+                            "slide-stick" -> InputAction.SlideStick()
+                            "gesture-drag-override" -> InputAction.GestureDragOverride(
+                                trigger = if (specialSlideStickAllowed(element, click)) GestureDragTrigger.HOLD else GestureDragTrigger.TOGGLE,
+                            )
+                            else -> InputAction.TouchHoldLeft()
+                        }
+                    }
+                }
                 3 -> draft.switch("disabled") { InputAction.Disabled }
             }
         }
@@ -129,7 +141,15 @@ internal fun InputActionFields(
                 host, control, element, click, draft.action,
                 onActionChange = { draft.action = it },
                 onSwitchSpecial = { type ->
-                    draft.switch(type) { if (type == "slide-stick") InputAction.SlideStick() else InputAction.TouchHoldLeft() }
+                    draft.switch(type) {
+                        when (type) {
+                            "slide-stick" -> InputAction.SlideStick()
+                            "gesture-drag-override" -> InputAction.GestureDragOverride(
+                                trigger = if (specialSlideStickAllowed(element, click)) GestureDragTrigger.HOLD else GestureDragTrigger.TOGGLE,
+                            )
+                            else -> InputAction.TouchHoldLeft()
+                        }
+                    }
                 },
                 onOpenDetails = {
                     host.open = null

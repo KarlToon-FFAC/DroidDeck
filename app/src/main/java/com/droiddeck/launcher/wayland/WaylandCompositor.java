@@ -424,6 +424,7 @@ public final class WaylandCompositor {
 
     public static native void nativeSetScaleMode(int fullscreenMode, int screenAlignment);
     public static native void nativeSetZoom(float zoom);
+    public static native void nativeSetPictureInsets(int leftBp, int topBp, int rightBp, int bottomBp);
 
 
     public static native void nativeSetUpscaler(int mode);
