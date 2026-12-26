@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.hud
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.RectF
@@ -9,10 +10,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import com.droiddeck.launcher.session.PictureMargins
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.ui.Themes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -515,6 +518,206 @@ class DroidDeckHudPanelTest {
         MotionEvent.obtain(down, down + 40, MotionEvent.ACTION_UP, 5f, 5f, 0).also { hud.dispatchTouchEvent(it); it.recycle() }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("a locked, docked HUD still answers a tap", listOf("none"), docks)
+    }
+
+    @Test fun showClockIsInReadingsForEverySizeAndCanBeReordered() {
+        for (size in DroidDeckHudSize.values()) {
+            assertTrue("$size includes showClock", "showClock" in size.rows)
+            assertEquals("$size defaults showClock last", "showClock", size.rows.last())
+        }
+        val off = DroidDeckHudConfig.ORDER.associateWith { "0" }
+        val view = DroidDeckHudView(RuntimeEnvironment.getApplication())
+        view.clockTextOverrideForTest = "23:58"
+        view.applyConfig(DroidDeckHudConfig.encode(
+            DroidDeckHudConfig.DEFAULTS + off + mapOf(
+                "hudSize" to DroidDeckHudSize.FULL.token,
+                "showClock" to "1", "showFPS" to "1", "showRAM" to "1",
+                "hudOrder" to "full:showClock|showFPS|showRAM",
+            )))
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+        val lines = view.linesForTest()
+        assertEquals(lines.toString(), listOf("CLK", "FPS", "RAM"), lines.map { it.take(3) })
+        assertTrue(lines.first(), "23:58" in lines.first())
+        val all = lines.joinToString(" ")
+        assertEquals("clock appears once without duplicate header clock: $all", all.indexOf("23:58"), all.lastIndexOf("23:58"))
+    }
+
+    @Test fun stripPinsClockInsideSafeHorizontalInsets() {
+        val app = RuntimeEnvironment.getApplication()
+        val density = app.resources.displayMetrics.density
+        val parent = FrameLayout(app)
+        val view = DroidDeckHudView(app)
+        view.clockTextOverrideForTest = "23:58"
+        view.stripSafeInsetsOverrideForTest = 120f to 150f
+        parent.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        parent.measure(View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+        parent.layout(0, 0, 2400, 1080)
+        view.applyConfig(DroidDeckHudConfig.encode(DroidDeckHudConfig.DEFAULTS + ("hudSize" to DroidDeckHudSize.STRIP.token)))
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+
+        val padX = 10f * density
+        val clock = view.glyphBoundsForTest("23:58")
+        assertNotNull(clock)
+        assertTrue("clock ends inside right safe inset: $clock", clock!!.second <= 2400f - 150f - padX + 1f)
+        val engine = view.glyphBoundsForTest("DXVK ")
+        assertNotNull(engine)
+        assertTrue("metrics start inside left safe inset: $engine", engine!!.first >= 120f + padX)
+
+        view.stripSafeInsetsOverrideForTest = 1200f to 1200f
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+        val clamped = view.glyphBoundsForTest("23:58")
+        assertNotNull(clamped)
+        assertTrue("excessive insets are clamped to 60% of strip width: $clamped",
+            clamped!!.first >= 720f && clamped.second <= 2400f - 720f - padX + 1f)
+    }
+
+    @Test fun stripRespectsParentPaddingAndPictureMargins() {
+        val app = RuntimeEnvironment.getApplication()
+        val density = app.resources.displayMetrics.density
+        val portrait = app.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val oldMargins = SessionPrefs.pictureMargins(app, portrait)
+        val oldConfig = SessionPrefs.droidDeckHudConfig(app)
+        try {
+            SessionPrefs.setPictureMargins(app, portrait, PictureMargins(left = 5, right = 10))
+            SessionPrefs.setDroidDeckHudConfig(app, DroidDeckHudConfig.encode(
+                DroidDeckHudConfig.DEFAULTS + ("hudSize" to DroidDeckHudSize.STRIP.token)))
+            val root = FrameLayout(app)
+            root.setPadding(60, 12, 80, 16)
+            val host = DroidDeckHudHost(app)
+            host.attach(root, 0)
+            val hud = root.getChildAt(0) as DroidDeckHudView
+            hud.visibility = View.VISIBLE
+            hud.clockTextOverrideForTest = "23:58"
+            val exactW = View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY)
+            val exactH = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+            root.measure(exactW, exactH)
+            root.layout(0, 0, 2400, 1080)
+            hud.showForTest(SNAPSHOT, "DXVK", 0L)
+            hud.requestLayout()
+            root.measure(exactW, exactH)
+            root.layout(0, 0, 2400, 1080)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(2400 - 60 - 80, hud.measuredWidth)
+            assertEquals(60f, hud.x, 0.5f)
+            assertEquals(12f, hud.y, 0.5f)
+            val clock = hud.glyphBoundsForTest("23:58")
+            assertNotNull(clock)
+            val expectedRightLimit = 2260f - 2260f * 0.10f - 10f * density
+            assertTrue("clock respects pictureMargins right inset ($expectedRightLimit): $clock",
+                clock!!.second <= expectedRightLimit + 1f)
+
+            root.setPadding(100, 20, 120, 24)
+            host.onInsetsChanged()
+            root.measure(exactW, exactH)
+            root.layout(0, 0, 2400, 1080)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(2400 - 100 - 120, hud.measuredWidth)
+            assertEquals(100f, hud.x, 0.5f)
+            assertEquals(20f, hud.y, 0.5f)
+        } finally {
+            SessionPrefs.setPictureMargins(app, portrait, oldMargins)
+            if (oldConfig == null) DroidDeckHudConfig.reset(app) else SessionPrefs.setDroidDeckHudConfig(app, oldConfig)
+        }
+    }
+
+    @Test fun stripDrawsClockInlineWhenReorderedAheadOfOtherMetricsWithoutDuplicate() {
+        val app = RuntimeEnvironment.getApplication()
+        val parent = FrameLayout(app)
+        val view = DroidDeckHudView(app)
+        view.clockTextOverrideForTest = "23:58"
+        parent.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        parent.measure(View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+        parent.layout(0, 0, 2400, 1080)
+        val off = DroidDeckHudConfig.ORDER.associateWith { "0" }
+        view.applyConfig(DroidDeckHudConfig.encode(
+            DroidDeckHudConfig.DEFAULTS + off + mapOf(
+                "hudSize" to DroidDeckHudSize.STRIP.token,
+                "showClock" to "1", "showFPS" to "1", "showRAM" to "1",
+                "hudOrder" to "strip:showClock|showFPS|showRAM",
+            )))
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+
+        val line = view.linesForTest().single()
+        assertTrue("clock renders inline with CLK label: $line", "CLK 23:58" in line)
+        assertTrue("clock precedes FPS in strip order: $line", line.indexOf("CLK 23:58") < line.indexOf("fps"))
+        assertEquals("clock is not duplicated on the right: $line", line.indexOf("23:58"), line.lastIndexOf("23:58"))
+    }
+
+    @Test fun sideStripShowsWideLocalizedClockWithoutDroppingIt() {
+        val app = RuntimeEnvironment.getApplication()
+        val view = DroidDeckHudView(app)
+        view.clockTextOverrideForTest = "下午11:58"
+        view.applyConfig(DroidDeckHudConfig.encode(
+            DroidDeckHudConfig.DEFAULTS + ("hudSize" to DroidDeckHudSize.SIDE_STRIP.token) + ("showClock" to "1")))
+        view.showForTest(SNAPSHOT, "DXVK", 0L)
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        view.measure(unspecified, unspecified)
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+
+        val lines = view.linesForTest()
+        assertTrue("wide localized clock renders as a CLK row: $lines",
+            lines.any { "CLK" in it && "下午11:58" in it })
+        val bounds = view.glyphBoundsForTest("下午11:58")
+        val panel = view.panelForTest()
+        assertNotNull(bounds)
+        assertNotNull(panel)
+        assertTrue("clock fits inside the side strip panel ($panel): $bounds",
+            bounds!!.first >= panel!!.left && bounds.second <= panel.right)
+    }
+
+    @Test fun collapsedDockTabShowsClockWhenEnabledAndHidesWhenDisabled() {
+        val app = RuntimeEnvironment.getApplication()
+        val hud = DroidDeckHudView(app)
+        hud.clockTextOverrideForTest = "23:58"
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+
+        hud.applyConfig(DroidDeckHudConfig.encode(
+            DroidDeckHudConfig.DEFAULTS + ("hudSize" to "full") + ("hudDock" to "left") + ("showClock" to "1")))
+        hud.showForTest(SNAPSHOT, "DXVK", 0L)
+        hud.measure(unspecified, unspecified)
+        val withClock = hud.linesForTest().single()
+        val widthWithClock = hud.measuredWidth
+        assertTrue("dock tab shows fps and clock: $withClock", "fps" in withClock && "23:58" in withClock)
+        assertTrue("dock tab stays compact: ${hud.measuredWidth}x${hud.measuredHeight}",
+            hud.measuredWidth < 400 && hud.measuredHeight < 200)
+
+        hud.applyConfig(DroidDeckHudConfig.encode(
+            DroidDeckHudConfig.DEFAULTS + ("hudSize" to "full") + ("hudDock" to "left") + ("showClock" to "0")))
+        hud.showForTest(SNAPSHOT, "DXVK", 0L)
+        hud.measure(unspecified, unspecified)
+        val withoutClock = hud.linesForTest().single()
+        assertTrue("dock tab still shows fps: $withoutClock", "fps" in withoutClock)
+        assertFalse("dock tab hides clock when disabled: $withoutClock", "23:58" in withoutClock || "·" in withoutClock)
+        assertTrue("dock tab narrows when clock is hidden: ${hud.measuredWidth} < $widthWithClock",
+            hud.measuredWidth < widthWithClock)
+    }
+
+    @Test fun turningOffShowClockHidesClockInEverySize() {
+        val app = RuntimeEnvironment.getApplication()
+        for (size in DroidDeckHudSize.values()) {
+            val parent = FrameLayout(app)
+            val view = DroidDeckHudView(app)
+            view.clockTextOverrideForTest = "23:58"
+            parent.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+            parent.measure(View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+            parent.layout(0, 0, 2400, 1080)
+
+            view.applyConfig(DroidDeckHudConfig.encode(
+                DroidDeckHudConfig.DEFAULTS + ("hudSize" to size.token) + ("showClock" to "1")))
+            view.showForTest(SNAPSHOT, "DXVK", 0L)
+            val shown = view.linesForTest().joinToString(" ")
+            assertTrue("$size shows clock when enabled: $shown", "23:58" in shown)
+            assertEquals("$size shows clock only once: $shown", shown.indexOf("23:58"), shown.lastIndexOf("23:58"))
+
+            view.applyConfig(DroidDeckHudConfig.encode(
+                DroidDeckHudConfig.DEFAULTS + ("hudSize" to size.token) + ("showClock" to "0")))
+            view.showForTest(SNAPSHOT, "DXVK", 0L)
+            val hidden = view.linesForTest().joinToString(" ")
+            assertFalse("$size excludes showClock from enabledRows when off", "showClock" in view.enabledRows)
+            assertFalse("$size hides clock text when disabled: $hidden", "23:58" in hidden)
+            assertFalse("$size hides CLK label when disabled: $hidden", "CLK" in hidden)
+        }
     }
 
     internal companion object {

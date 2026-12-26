@@ -14,6 +14,7 @@
 package com.droiddeck.launcher.hud
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -22,11 +23,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.SystemClock
 import android.text.format.DateFormat
 import android.view.MotionEvent
+import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.graphics.toArgb
 import com.droiddeck.launcher.session.SessionPrefs
@@ -38,6 +42,7 @@ import java.util.Locale
 import java.util.function.BiConsumer
 import java.util.function.Consumer
 import java.util.function.IntConsumer
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -591,7 +596,6 @@ class DroidDeckHudView(context: Context) : View(context) {
         if (size == DroidDeckHudSize.SIDE_STRIP) { buildSideStrip(s); return }
         buildRows(s)
         if (contentW <= 0f || contentH <= 0f) return
-        if (size == DroidDeckHudSize.PILL) addSubtleClock(sp(10f), leftAligned = true)
         val pad = sp(size.style.pad)
         when (size) {
             DroidDeckHudSize.MINIMAL -> intoPanel(pad, header = true, halfRound = true)
@@ -610,7 +614,16 @@ class DroidDeckHudView(context: Context) : View(context) {
         tabRect = RectF(0f, 0f, contentW, contentH)
     }
 
-    private fun tabSpans() = listOf(Span(one(fpsNow), colValue, sp(TAB_NUM_SP)), Span("fps", colDim, sp(TAB_LABEL_SP)))
+    private fun tabSpans(): List<Span> {
+        val spans = ArrayList<Span>(4)
+        spans += Span(one(fpsNow), colValue, sp(TAB_NUM_SP))
+        spans += Span("fps", colDim, sp(TAB_LABEL_SP))
+        if (showClockTime) {
+            spans += Span(" · ", colDim, sp(TAB_LABEL_SP))
+            spans += Span(clockTimeString(), colValue, sp(TAB_CLOCK_SP))
+        }
+        return spans
+    }
 
     internal fun dockTabSize(): Pair<Float, Float> =
         Pair(runWidth(tabSpans()) + 2f * sp(TAB_PAD_X_SP), capHeight(sp(TAB_NUM_SP)) + 2f * sp(TAB_PAD_Y_SP))
@@ -637,33 +650,18 @@ class DroidDeckHudView(context: Context) : View(context) {
         canvas.drawPath(tabPath, strokePaint)
     }
 
-    private fun footerClock(): Boolean = showClockTime && size == DroidDeckHudSize.PILL
-
     private fun panelInset() = sp(8f)
     private fun panelLeft() = sp(13f)
     private fun contentLeft() = panelLeft() + sp(16f)
 
     private fun addPanelHeader(left: Float, inner: Float): Pair<Float, Float> {
-        val clockPx = sp(9.5f); val gapH = sp(7f)
+        val gapH = sp(7f)
         val wordH = sp(12f)
         val markTop = inner + gapH
         val wordW = WordmarkArt.widthFor(wordH)
         headerWordmark = RectF(left, markTop, left + wordW, markTop + wordH)
-        val midY = markTop + wordH / 2f
-        var x = left + wordW
-        if (showClockTime) {
-            measurePaint.textSize = clockPx
-            measurePaint.getTextBounds("0", 0, 1, inkRect)
-            val base = midY - inkRect.exactCenterY()
-            x += sp(6f)
-            glyphs.add(Glyph(x, base, "·", blend(colDim), clockPx))
-            x += measure("·", clockPx) + sp(6f)
-            val t = clockTimeString()
-            glyphs.add(Glyph(x, base, t, blend(colDim), clockPx))
-            x += measure(t, clockPx)
-        }
         dDividerTop = markTop + wordH + gapH
-        return Pair(dDividerTop + max(1f, density), x)
+        return Pair(dDividerTop + max(1f, density), left + wordW)
     }
 
     /**
@@ -723,7 +721,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         contentH = panel.bottom + inset
     }
 
-    private fun clockTimeString(): String = DateFormat.getTimeFormat(context).format(Date())
+    private fun clockTimeString(): String = clockTextOverrideForTest ?: DateFormat.getTimeFormat(context).format(Date())
 
     private fun elapsedString(): String {
         val sec = (frames?.sessionSeconds(System.nanoTime()) ?: 0f).toInt().coerceAtLeast(0)
@@ -755,19 +753,6 @@ class DroidDeckHudView(context: Context) : View(context) {
         return if (hz >= 1f) "$base @ ${hz.roundToInt()}Hz" else base
     }
 
-    private fun addSubtleClock(pad: Float, leftAligned: Boolean = false) {
-        if (!footerClock()) return
-        val px = sp(9.5f)
-        val t = clockTimeString()
-        val w = measure(t, px)
-        val footerTop = contentH - pad
-        val baseline = footerTop - ascent(px)
-        val x = if (leftAligned) pad else (contentW - pad - w).coerceAtLeast(pad)
-        glyphs.add(Glyph(x, baseline, t, blend(colDim), px))
-        contentH = footerTop + lineH(px) + pad * 0.5f
-        contentW = max(contentW, pad + w + pad)
-    }
-
     private fun switchLabel(key: String): Pair<String, Int> = when (key) {
         "showGpuModel" -> "MODEL" to colGpu
         "showGPULoad" -> "GPU" to colGpu
@@ -796,6 +781,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         "showProton" -> "PROTON" to colVram
         "showUpscale" -> "UPSCALE" to colFps
         "showSession" -> "TIME" to colDim
+        "showClock" -> "CLK" to colDisp
         else -> key.removePrefix("show") to colDim
     }
 
@@ -834,6 +820,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             "showProton" -> listOf(Span(wineVersion.ifBlank { "—" }, colVram, valuePx))
             "showUpscale" -> listOf(Span(upscaleText.ifBlank { "—" }, colValue, valuePx))
             "showSession" -> listOf(Span(elapsedString(), colValue, valuePx))
+            "showClock" -> listOf(Span(clockTimeString(), colValue, valuePx))
             else -> listOf(Span("—", colDim, valuePx))
         }
         return HudRow(key, Span(label, color, labelPx), values.ifEmpty { listOf(Span("—", colDim, valuePx)) })
@@ -967,16 +954,6 @@ class DroidDeckHudView(context: Context) : View(context) {
         headerMark = RectF(markLeft, markTop, markLeft + DroidDeckMark.widthFor(markHeight), markTop + markHeight)
         dDividerTop = markTop + markHeight + sp(6f)
 
-        if (showClockTime) {
-            val clock = clockTimeString()
-            val clockPx = sp(8.5f)
-            val clockWidth = measure(clock, clockPx)
-            if (right - clockWidth >= markLeft + DroidDeckMark.inkRightFor(markHeight) + sp(4f)) {
-                val baseline = markTop + (markHeight + capHeight(clockPx)) / 2f
-                glyphs.add(Glyph(right - clockWidth, baseline, clock, blend(colDim), clockPx))
-            }
-        }
-
         val labelPx = sp(style.key)
         val rowPx = sp(style.row)
         val unitPx = sp(style.unit)
@@ -1005,29 +982,109 @@ class DroidDeckHudView(context: Context) : View(context) {
         finishPanel(panel, halfRound = false, maxRadius = sp(11f), inset = inset)
     }
 
+    private fun clampSafeHorizontalInsets(w: Float, left: Float, right: Float): Pair<Float, Float> {
+        val l = left.coerceAtLeast(0f)
+        val r = right.coerceAtLeast(0f)
+        val maxTotal = w * 0.6f
+        val sum = l + r
+        if (sum <= maxTotal || sum <= 0f) return l to r
+        val factor = maxTotal / sum
+        return (l * factor) to (r * factor)
+    }
+
+    private fun stripSafeHorizontalInsets(
+        w: Float,
+        h: Float,
+        rowPx: Float,
+        atBottom: Boolean,
+        parentPadL: Int,
+        parentPadR: Int,
+    ): Pair<Float, Float> {
+        stripSafeInsetsOverrideForTest?.let { (l, r) ->
+            return clampSafeHorizontalInsets(w, l, r)
+        }
+        var cutoutL = 0
+        var cutoutR = 0
+        var cornerL = 0f
+        var cornerR = 0f
+        val insets = rootWindowInsets
+        if (insets != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                insets.displayCutout?.let { dc ->
+                    cutoutL = (dc.safeInsetLeft - parentPadL).coerceAtLeast(0)
+                    cutoutR = (dc.safeInsetRight - parentPadR).coerceAtLeast(0)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val edgeDist = ((h - rowPx) / 2f).coerceAtLeast(0f)
+                fun cornerInset(position: Int, parentPad: Int): Float {
+                    val radius = insets.getRoundedCorner(position)?.radius ?: 0
+                    if (radius <= 0 || edgeDist >= radius) return 0f
+                    val r = radius.toFloat()
+                    val chord = ceil(r - sqrt((r * r - (r - edgeDist) * (r - edgeDist)).coerceAtLeast(0f)))
+                    return (chord - parentPad).coerceAtLeast(0f)
+                }
+                val leftPos = if (atBottom) RoundedCorner.POSITION_BOTTOM_LEFT else RoundedCorner.POSITION_TOP_LEFT
+                val rightPos = if (atBottom) RoundedCorner.POSITION_BOTTOM_RIGHT else RoundedCorner.POSITION_TOP_RIGHT
+                cornerL = cornerInset(leftPos, parentPadL)
+                cornerR = cornerInset(rightPos, parentPadR)
+            }
+        }
+        val winL = max(cutoutL.toFloat(), cornerL)
+        val winR = max(cutoutR.toFloat(), cornerR)
+        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val margins = SessionPrefs.pictureMargins(context, portrait)
+        val manualL = w * margins.left / 100f
+        val manualR = w * margins.right / 100f
+        val safeL = max(winL, manualL)
+        val safeR = max(winR, manualR)
+        return clampSafeHorizontalInsets(w, safeL, safeR)
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val out = super.onApplyWindowInsets(insets)
+        if (size == DroidDeckHudSize.STRIP) rebuildAndInvalidate()
+        return out
+    }
+
+    internal fun refreshSafeInsets() {
+        if (size == DroidDeckHudSize.STRIP && snap != null) rebuildAndInvalidate()
+    }
+
     private fun buildStrip(s: HudMetrics.Snapshot) {
         val rowPx = sp(11.5f); val unitPx = rowPx * 0.8f; val fpsPx = sp(15f)
         val padX = sp(10f); val groupGap = sp(13f)
         val h = sp(26f)
-        val w = ((parent as? View)?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val p = parent as? View
+        val parentPadL = p?.paddingLeft ?: 0
+        val parentPadR = p?.paddingRight ?: 0
+        val w = (if (p != null && p.width > 0) (p.width - parentPadL - parentPadR).coerceAtLeast(1)
+            else resources.displayMetrics.widthPixels).toFloat()
+        val atBottom = p != null && p.height > 0 && y + h / 2f > p.height / 2f
+        val (safeL, safeR) = stripSafeHorizontalInsets(w, h, rowPx, atBottom, parentPadL, parentPadR)
+        val leftBound = safeL + padX
+        val rightBound = (w - safeR - padX).coerceAtLeast(leftBound)
         val mid = h / 2f
         val baseline = mid + capHeight(fpsPx) / 2f
 
         val markH = sp(13f)
-        val markLeft = padX - DroidDeckMark.inkLeftFor(markH)
+        val markLeft = leftBound - DroidDeckMark.inkLeftFor(markH)
         headerMark = RectF(markLeft, mid - markH / 2f, markLeft + DroidDeckMark.widthFor(markH), mid + markH / 2f)
         var x = markLeft + DroidDeckMark.inkRightFor(markH) + sp(8f)
 
-        var right = w - padX
-        if (showClockTime) {
+        var right = rightBound
+        val pinClockRight = showClockTime && enabledRows.lastOrNull() == "showClock"
+        if (pinClockRight) {
             val t = clockTimeString()
-            right -= measure(t, rowPx)
-            glyphs.add(Glyph(right, baseline, t, blend(colDim), rowPx))
-            right -= groupGap
+            val clockW = measure(t, rowPx)
+            val clockX = (right - clockW).coerceAtLeast(x)
+            glyphs.add(Glyph(clockX, baseline, t, blend(colValue), rowPx))
+            right = (clockX - groupGap).coerceAtLeast(x)
         }
 
         val generating = differs(fpsNow)
         for (key in enabledRows) {
+            if (key == "showClock" && pinClockRight) continue
             if (key == "showFPSGraph") {
                 val gw = sp(72f); val gh = h * 0.55f
                 if (x + gw > right) break
@@ -1310,6 +1367,10 @@ class DroidDeckHudView(context: Context) : View(context) {
         rebuild()
     }
 
+    @VisibleForTesting internal var clockTextOverrideForTest: String? = null
+    @VisibleForTesting internal var stripSafeInsetsOverrideForTest: Pair<Float, Float>? = null
+    @VisibleForTesting internal fun glyphBoundsForTest(text: String): Pair<Float, Float>? =
+        glyphs.firstOrNull { it.text == text }?.let { g -> g.x to (g.x + measure(g.text, g.sizePx)) }
     @VisibleForTesting internal fun panelForTest(): RectF? = dPanel
     @VisibleForTesting internal fun panelRadiusForTest(): Float = dRadius
     @VisibleForTesting internal fun graphForTest(): RectF? = graphRect
@@ -1349,6 +1410,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private companion object {
         const val TAB_NUM_SP = 15f
         const val TAB_LABEL_SP = 7.25f
+        const val TAB_CLOCK_SP = 10.5f
         const val TAB_PAD_X_SP = 7f
         const val TAB_PAD_Y_SP = 5.5f
         const val REFRESH_MS = 500L
