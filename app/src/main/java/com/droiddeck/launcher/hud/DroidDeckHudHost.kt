@@ -178,10 +178,32 @@ class DroidDeckHudHost(context: Context) {
             leftMargin = margin
             topMargin = margin
         })
+        var lastPadL = root.paddingLeft
+        var lastPadT = root.paddingTop
+        var lastPadR = root.paddingRight
+        var lastPadB = root.paddingBottom
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            val changed = r - l != or - ol || b - t != ob - ot ||
+                root.paddingLeft != lastPadL || root.paddingTop != lastPadT ||
+                root.paddingRight != lastPadR || root.paddingBottom != lastPadB
+            lastPadL = root.paddingLeft
+            lastPadT = root.paddingTop
+            lastPadR = root.paddingRight
+            lastPadB = root.paddingBottom
+            if (changed && hud.isStrip) {
+                hud.refreshSafeInsets()
+                if (!hud.isDragging) keepOnScreen(hud)
+            }
+        }
         SessionPrefs.droidDeckHudPosition(context)?.let { (x, y) -> wantX = x; wantY = y; hud.post { keepOnScreen(hud) } }
         view = hud
         parent = root
         applyConfig()
+    }
+
+    fun onInsetsChanged() {
+        view?.refreshSafeInsets()
+        view?.let { if (!it.isDragging) keepOnScreen(it) }
     }
 
     fun applyConfig() {
@@ -596,17 +618,24 @@ class DroidDeckHudHost(context: Context) {
         val p = v.parent as? View ?: return
         if (p.width <= 0 || p.height <= 0 || v.width <= 0 || v.height <= 0) return
         if (wantX.isNaN()) { wantX = v.x; wantY = v.y }
-        val maxX = (p.width - v.width).toFloat().coerceAtLeast(0f)
-        val maxY = (p.height - v.height).toFloat().coerceAtLeast(0f)
-        val anchored = (v as? DroidDeckHudView)?.let { it.dock == DroidDeckHudDock.NONE && !it.isStrip } == true
+        val hud = v as? DroidDeckHudView
+        val strip = hud?.isStrip == true
+        val minX = if (strip) p.paddingLeft.toFloat() else 0f
+        val minY = if (strip) p.paddingTop.toFloat() else 0f
+        val maxX = (if (strip) p.width - p.paddingRight - v.width else p.width - v.width).toFloat().coerceAtLeast(minX)
+        val maxY = (if (strip) p.height - p.paddingBottom - v.height else p.height - v.height).toFloat().coerceAtLeast(minY)
+        val anchored = hud?.let { it.dock == DroidDeckHudDock.NONE && !it.isStrip } == true
         if (snaps && anchored && anchorX.isNaN()) {
             anchorX = if (wantX.coerceIn(0f, maxX) < maxX / 2f) 0f else 1f
         }
         if (snaps && anchored && !anchorX.isNaN()) wantX = anchorX * maxX
-        var x = wantX.coerceIn(0f, maxX)
-        var y = wantY.coerceIn(0f, maxY)
-        if ((v as? DroidDeckHudView)?.isStrip == true) y = if (y + v.height / 2f < p.height / 2f) 0f else maxY
-        when (v.let { it as? DroidDeckHudView }?.dock) {
+        var x = wantX.coerceIn(minX, maxX)
+        var y = wantY.coerceIn(minY, maxY)
+        if (strip) {
+            x = minX.coerceIn(minX, maxX)
+            y = if (y + v.height / 2f < p.height / 2f) minY else maxY
+        }
+        when (hud?.dock) {
             DroidDeckHudDock.LEFT -> x = 0f
             DroidDeckHudDock.RIGHT -> x = maxX
             DroidDeckHudDock.TOP -> y = 0f

@@ -236,6 +236,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun applyPictureInsets(insets: android.view.WindowInsets? = window.decorView.rootWindowInsets) {
+        if (::hud.isInitialized) hud.onInsetsChanged()
         if (!CompositorHost.isStarted) return
         val active = (SessionState.mode == SessionService.MODE_STEAM ||
             SessionState.mode == SessionService.MODE_DESKTOP ||
