@@ -63,6 +63,7 @@ int main(void) {
 '''
 
 HOST_PREAMBLE = r'''
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -82,7 +83,7 @@ static void answered(void *) {}
 static int g_answerFd = -1;
 struct lsfg_npu_local_config {
     const char *dsp_dir, *params_dir, *dll_path;
-    int corner, map_static, allow_sleep;
+    int corner, map_static, allow_sleep, vtcm_bytes;
     const void *rpc;
     void (*log)(void *, const char *);
     void *log_ctx;
@@ -90,11 +91,25 @@ struct lsfg_npu_local_config {
 typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *, uint32_t, uint32_t);
 static int pipes, releases;
 static lsfg_npu_pipe the_pipe;
-static void *connect_ctx;
+static unsigned appliedGame;
+static unsigned vkp_framegen_applied_lsfg_game() { return appliedGame; }
+static unsigned g_connectGeneration;
+static int g_vtcmBytes, filterInUse;
+static std::atomic<bool> g_engaged{false};
+static int unlimited;
+static int lsfg_npu_local_unlimited() { return unlimited; }
+enum { LSFG_NPU_ENGINE_VTCM_NEED = 4 << 20 };
+static int npu_sr_in_use() { return filterInUse; }
+static lsfg_npu_connect_fn connector;
+static void *connect_ctx, *opened_ctx;
 static void lsfg_npu_local_config_init(lsfg_npu_local_config *c) { std::memset(c, 0, sizeof *c); c->corner = 3; c->map_static = 1; }
-static lsfg_npu *lsfg_npu_local_open(void *, uint32_t, uint32_t) { return nullptr; }
+static lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h) {
+    assert(w == 640 && h == 360);
+    opened_ctx = ctx;
+    return nullptr;
+}
 static lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host) { assert(host->log); pipes++; return &the_pipe; }
-static void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *, lsfg_npu_connect_fn fn, void *ctx) { assert(fn == lsfg_npu_local_open); connect_ctx = ctx; }
+static void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *, lsfg_npu_connect_fn fn, void *ctx) { connector = fn; connect_ctx = ctx; }
 #define NLOG(...) (void)0
 static lsfg_npu_pipe *g_pipe;
 static lsfg_npu_local_config g_config;
@@ -104,12 +119,18 @@ struct NpuHost {
     bool on_{};
     void release() { releases++; }
     void configure(bool on, const char *dspDir, const char *paramsDir);
+    bool shareVtcm();
 };
 '''
 
 HOST_CHECKS = r'''
 static void expect(const char *dsp, const char *params) {
-    const lsfg_npu_local_config *c = static_cast<const lsfg_npu_local_config *>(connect_ctx);
+    opened_ctx = nullptr;
+    ++appliedGame;
+    assert(connector && connect_ctx == &g_config);
+    connector(connect_ctx, 640, 360);
+    assert(g_connectGeneration == appliedGame);
+    const lsfg_npu_local_config *c = static_cast<const lsfg_npu_local_config *>(opened_ctx);
     assert(c == &g_config && c->log == logLine && c->corner == 3 && c->map_static == 1);
     assert(c->dsp_dir && !std::strcmp(c->dsp_dir, dsp) && c->params_dir && !std::strcmp(c->params_dir, params));
 }
@@ -142,6 +163,35 @@ int main() {
     host.configure(true, "/f/lsfg/npu/dsp", "/f/lsfg/npu/params");
     assert(!std::strcmp(g_config.dll_path, "/f/lsfg/Lossless.dll"));
 
+    /* the NPU scaling filter needs half of the VTCM: the engine is opened again whenever that changes, and keeps to it */
+    releases = 0;
+    host.shareVtcm();
+    assert(releases == 0);
+    filterInUse = 1;
+    assert(lsfg_npu_leaves_room());
+    g_engaged = true;
+    assert(!lsfg_npu_leaves_room());
+    unlimited = 1;
+    assert(host.shareVtcm() && !host.shareVtcm());
+    assert(releases == 1 && !lsfg_npu_leaves_room());   /* it is still closing */
+    unlimited = 0;
+    assert(lsfg_npu_leaves_room());
+    host.configure(true, "/files/dsp", "/files/params");
+    expect("/files/dsp", "/files/params");
+    assert(g_config.vtcm_bytes == LSFG_NPU_ENGINE_VTCM_NEED);
+    filterInUse = 0;
+    releases = 0;
+    host.shareVtcm();
+    assert(releases == 1);
+    expect("/files/dsp", "/files/params");
+    assert(g_config.vtcm_bytes == 0);
+
+    /* a filter that asks for its share after the frame began, just before the engine is opened, gets it at once */
+    filterInUse = 1;
+    expect("/files/dsp", "/files/params");
+    assert(g_config.vtcm_bytes == LSFG_NPU_ENGINE_VTCM_NEED && lsfg_npu_leaves_room());
+    assert(!host.shareVtcm() && releases == 1);
+
     host.configure(true, "/files/dsp", nullptr);
     assert(!host.on_);
     return 0;
@@ -172,7 +222,7 @@ class LsfgNpuSettingTest(unittest.TestCase):
         if not compiler:
             self.skipTest('A host C++ compiler is required')
         source = HOST.read_text()
-        code = HOST_PREAMBLE + function(source, 'dllBeside') + '\n' + function(source, 'pipe') + '\n' + function(source, 'NpuHost::configure') + HOST_CHECKS
+        code = HOST_PREAMBLE + function(source, 'dllBeside') + '\n' + function(source, 'pipe') + '\n' + function(source, 'NpuHost::configure') + '\n' + function(source, 'NpuHost::shareVtcm') + '\n' + function(source, 'lsfg_npu_leaves_room') + HOST_CHECKS
         with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-folders-') as tmp:
             folder = Path(tmp)
             (folder / 'folders.cpp').write_text(code)

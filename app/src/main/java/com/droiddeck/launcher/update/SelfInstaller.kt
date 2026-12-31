@@ -28,23 +28,29 @@ object SelfInstaller {
     fun permissionIntent(context: Context): Intent =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
 
-    fun download(context: Context, apk: AppUpdates.Apk, progress: (Int) -> Unit): File {
+    fun download(context: Context, apk: AppUpdates.Apk, progress: (Int) -> Unit): File =
+        download(context, apk, progress, ::validateDownloaded)
+
+    internal fun download(
+        context: Context,
+        apk: AppUpdates.Apk,
+        progress: (Int) -> Unit,
+        validate: (Context, File, AppUpdates.Apk) -> Unit,
+    ): File {
         val dir = File(context.cacheDir, "updates")
-        val keep = setOfNotNull(apk.name, apk.deltaName)
+        val keep = setOfNotNull(
+            apk.name,
+            "${apk.name}.resume.properties",
+            apk.deltaName,
+            apk.deltaName?.let { "$it.resume.properties" },
+        )
         dir.listFiles()?.forEach { if (it.name !in keep) FileUtils.delete(it) }
         dir.mkdirs()
         val target = File(dir, apk.name)
 
-        // Reuse an already-downloaded and valid target APK if present.
-        if (target.isFile && (apk.size <= 0L || target.length() == apk.size) &&
-            (apk.sha256.isEmpty() || apk.sha256.equals(Hashes.sha256(target), ignoreCase = true))
-        ) {
-            val cachedOk = runCatching { validateDownloaded(context, target, apk) }.isSuccess
-            if (cachedOk) {
-                progress(100)
-                return target
-            }
-            FileUtils.delete(target)
+        if (cachedDownloadValid(context, target, apk, validate)) {
+            progress(100)
+            return target
         }
 
         // Prefer incremental delta patch against the installed APK, with automatic full-APK fallback.
@@ -69,7 +75,7 @@ object SelfInstaller {
                 AppDeltaPatcher.apply(baseApk, patchFile, target) { p ->
                     progress((85 + (p * 15f).toInt()).coerceIn(85, 100))
                 }
-                verifyTarget(context, target, apk)
+                verifyTarget(context, target, apk, validate)
                 FileUtils.delete(patchFile)
                 progress(100)
                 return target
@@ -89,7 +95,7 @@ object SelfInstaller {
         ) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
         if (!ok) throw IOException(context.getString(R.string.selfinst_download_failed))
         try {
-            verifyTarget(context, target, apk)
+            verifyTarget(context, target, apk, validate)
         } catch (e: Exception) {
             FileUtils.delete(target)
             throw e
@@ -97,14 +103,36 @@ object SelfInstaller {
         return target
     }
 
-    private fun verifyTarget(context: Context, target: File, apk: AppUpdates.Apk) {
+    private fun verifyTarget(
+        context: Context,
+        target: File,
+        apk: AppUpdates.Apk,
+        validate: (Context, File, AppUpdates.Apk) -> Unit,
+    ) {
         if (apk.size > 0 && target.length() != apk.size) {
             throw IOException(context.getString(R.string.selfinst_size_mismatch))
         }
         if (apk.sha256.isNotEmpty() && !apk.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
             throw IOException(context.getString(R.string.selfinst_checksum_mismatch))
         }
-        validateDownloaded(context, target, apk)
+        validate(context, target, apk)
+    }
+
+    private fun cachedDownloadValid(
+        context: Context,
+        target: File,
+        apk: AppUpdates.Apk,
+        validate: (Context, File, AppUpdates.Apk) -> Unit,
+    ): Boolean {
+        if (!target.isFile || apk.sha256.isBlank()) return false
+        if (apk.size > 0 && target.length() != apk.size) return false
+        val actual = runCatching { Hashes.sha256(target) }
+            .onFailure { FileUtils.delete(target) }
+            .getOrNull() ?: return false
+        if (!apk.sha256.equals(actual, ignoreCase = true)) return false
+        return runCatching { validate(context, target, apk) }
+            .onFailure { FileUtils.delete(target) }
+            .isSuccess
     }
 
     private fun validateDownloaded(context: Context, file: File, apk: AppUpdates.Apk) {
