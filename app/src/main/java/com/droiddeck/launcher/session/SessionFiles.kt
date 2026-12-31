@@ -6,6 +6,7 @@ import android.os.Environment
 import android.util.Log
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.CpuFeatures
+import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.DesktopCatalog
@@ -40,13 +41,51 @@ object SessionFiles {
         "usr/local/bin/droiddeck-desktop-window-rules" to "usr/local/bin/droiddeck-desktop-window-rules",
         "usr/local/bin/droiddeck-kwin-vulkan" to "usr/local/bin/droiddeck-kwin-vulkan",
         "usr/local/bin/droiddeck-library-perms" to "usr/local/bin/droiddeck-library-perms",
+        "usr/local/bin/droiddeck-flatpak-home" to "usr/local/bin/droiddeck-flatpak-home",
         "usr/local/bin/droiddeck-ime" to "usr/local/bin/droiddeck-ime",
+        "usr/local/bin/droiddeck-xwayland-redraw" to "usr/local/bin/droiddeck-xwayland-redraw",
+        "usr/local/bin/droiddeck-xwayland" to "usr/local/libexec/droiddeck-kwin/Xwayland",
+        "usr/local/bin/droiddeck-kwin-mesa" to "usr/local/bin/droiddeck-kwin-mesa",
         "usr/local/bin/kwin_wayland_wrapper" to "usr/local/bin/kwin_wayland_wrapper",
         "usr/lib/firefox/defaults/pref/droiddeck.js" to "usr/lib/firefox/defaults/pref/droiddeck.js",
         "etc/xdg/autostart/droiddeck-clipboard.desktop" to "etc/xdg/autostart/droiddeck-clipboard.desktop",
         "usr/share/applications/droiddeck-return-gaming.desktop" to "usr/share/applications/droiddeck-return-gaming.desktop",
+        "usr/share/kio/servicemenus/droiddeck-add-to-steam.desktop" to "usr/share/kio/servicemenus/droiddeck-add-to-steam.desktop",
+        "usr/share/plasma/kickeractions/droiddeck-add-to-steam.desktop" to "usr/share/plasma/kickeractions/droiddeck-add-to-steam.desktop",
         "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
     )
+
+    private val maliXwaylandFiles = (listOf(
+        "libgallium-26.0.8.so", "libgbm.so.1", "libEGL_mesa.so.0", "libGLX_mesa.so.0",
+        "dri/zink_dri.so", "gbm/dri_gbm.so", "libdroiddeck-server-env.so",
+    ).map { "usr/local/lib/droiddeck-x11-mesa-26.0.8/$it" } +
+        "usr/local/libexec/droiddeck-panvk-x11/Xwayland").map { it to it }
+
+    // Removal can run after clearing the install marker, independently of the current GPU.
+    internal val allDesktopAssets = DESKTOP_FILES.asList() + maliXwaylandFiles
+
+    internal fun desktopAssets(installed: Boolean, mali: Boolean = installed && DeviceSupport.mali()): List<Pair<String, String>> {
+        if (!installed) return emptyList()
+        return if (mali) allDesktopAssets else DESKTOP_FILES.asList()
+    }
+
+    internal fun guardMaliRedraw(context: Context, root: File, guest: MutableList<String>) {
+        // A saved Off must also win over custom, agent and inherited environment assignments.
+        val disabled = SessionPrefs.xwaylandRedraw(context) == SessionPrefs.XwaylandRedraw.OFF
+        // A failed per-file rename leaves a readable file from the previous APK.
+        val ready = !disabled && synchronized(STAGE_LOCK) {
+            val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
+            maliXwaylandFiles.all { (_, path) ->
+                val file = File(root, path)
+                file.canRead() && file.canExecute() && ledger.current(path, file)
+            }
+        }
+        if (!ready) {
+            guest.removeAll { it.startsWith("DD_XWAYLAND_REDRAW=") }
+            guest.add("DD_XWAYLAND_REDRAW=off")
+            if (!disabled) Log.w(TAG, "Mali desktop bundle incomplete for this APK; using stock Xwayland")
+        }
+    }
 
     private val SERVICE_PACKS = mapOf(
         AddonPack.UBISOFT to "usr/local/lib/droiddeck-ubisoft",
@@ -136,6 +175,7 @@ object SessionFiles {
         runCatching { MacGames.stage(context, root) }.onFailure { Log.w(TAG, "Machlator runtime not staged", it) }
         val files = arrayOf(
             "usr/local/bin/droiddeck-game-env" to "usr/local/bin/droiddeck-game-env",
+            "usr/local/bin/droiddeck-anticheat-scan" to "usr/local/bin/droiddeck-anticheat-scan",
             "usr/local/bin/droiddeck-game-debug" to "usr/local/bin/droiddeck-game-debug",
             "usr/local/bin/droiddeck-game-gpu" to "usr/local/bin/droiddeck-game-gpu",
             "usr/local/bin/droiddeck-diagnostic-inventory" to "usr/local/bin/droiddeck-diagnostic-inventory",
@@ -155,6 +195,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-session" to "usr/local/bin/droiddeck-session",
             "usr/local/bin/droiddeck-tegra-xwayland" to "usr/local/bin/droiddeck-tegra-xwayland",
             "usr/local/bin/droiddeck-fonts" to "usr/local/bin/droiddeck-fonts",
+            "usr/local/bin/droiddeck-helper" to "usr/local/bin/droiddeck-helper",
             "usr/local/bin/droiddeck-agent" to "usr/local/bin/droiddeck-agent",
             "usr/local/bin/steam-compatibility" to "usr/local/bin/steam-compatibility",
             "usr/local/bin/droiddeck-unpack-game" to "usr/local/bin/droiddeck-unpack-game",
@@ -232,8 +273,10 @@ object SessionFiles {
             "usr/local/bin/droiddeck-curseforge" to "usr/local/bin/droiddeck-curseforge",
             "usr/local/bin/droiddeck-headless" to "usr/local/bin/droiddeck-headless",
             "usr/local/bin/droiddeck-script-run" to "usr/local/bin/droiddeck-script-run",
+            "usr/local/bin/droiddeck-session-bus" to "usr/local/bin/droiddeck-session-bus",
             "usr/local/bin/droiddeck-open" to "usr/local/bin/droiddeck-open",
             "usr/local/bin/droiddeck-proton-run" to "usr/local/bin/droiddeck-proton-run",
+            "usr/local/bin/droiddeck-trainers" to "usr/local/bin/droiddeck-trainers",
             "usr/local/bin/droiddeck-innoextract" to "usr/local/bin/droiddeck-innoextract",
             "usr/local/lib/droiddeck-inno/innoextract" to "usr/local/lib/droiddeck-inno/innoextract",
             "usr/local/lib/droiddeck-inno/libboost_container.so.1.92.0" to "usr/local/lib/droiddeck-inno/libboost_container.so.1.92.0",
@@ -247,6 +290,7 @@ object SessionFiles {
             "usr/bin/steamos-update" to "usr/bin/steamos-update",
             "usr/bin/steamos-select-branch" to "usr/bin/steamos-select-branch",
             "usr/bin/steamos-session-select" to "usr/bin/steamos-session-select",
+            "usr/bin/steamos-add-to-steam" to "usr/bin/steamos-add-to-steam",
             "usr/bin/jupiter-biosupdate" to "usr/bin/jupiter-biosupdate",
             "usr/bin/steamos-polkit-helpers/steamos-priv-write" to "usr/bin/steamos-polkit-helpers/steamos-priv-write",
             "usr/bin/steamos-polkit-helpers/steamos-set-timezone" to "usr/bin/steamos-polkit-helpers/steamos-set-timezone",
@@ -325,13 +369,15 @@ object SessionFiles {
             "usr/local/share/licenses/dwarfs/LICENSE" to "usr/local/share/licenses/dwarfs/LICENSE",
             "usr/local/share/licenses/uruntime/LICENSE" to "usr/local/share/licenses/uruntime/LICENSE",
             // Session snapshots (tools/snapshot): the checkpoint tool, the Wayland relay and the Vulkan shim.
+            // ddspill moves memory Steam's web helpers do not use during a game to storage.
             "usr/local/bin/ddsnap" to "usr/local/bin/ddsnap",
+            "usr/local/bin/ddspill" to "usr/local/bin/ddspill",
             "usr/local/bin/ddwlrelay" to "usr/local/bin/ddwlrelay",
             "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
             "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             LSE_EMU to LSE_EMU,
         ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
-        val all = (if (DesktopCatalog.desktopInstalled(root)) files + DESKTOP_FILES else files) + optional
+        val all = files + desktopAssets(DesktopCatalog.desktopInstalled(root)) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
             val target = File(root, relative)

@@ -147,6 +147,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale
     const float clamped = std::clamp(flowScale, kFlowScaleMin, kFlowScaleMax);
     if (clamped != flowScale_) {
         flowScale_ = clamped;
+        npu_.setFlowPercent((int)std::lround(clamped * 100));
         unavailable_ = false;
     }
     npu_.configureBudget(multiplier, targetRate, refreshRate);
@@ -269,7 +270,9 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
 
 uint32_t Engine::plan(uint32_t capacity, uint64_t sourceFrames) {
     if (unavailable_ || !built()) return 0;
-    if (npuOn_) capacity = std::min<uint32_t>(capacity, npu_.genCap());
+    if (npuOn_) {
+        capacity = std::min<uint32_t>(capacity, npu_.genCap());
+    }
 
     plan_ = pacer_.Plan(std::min<size_t>(capacity, kMaxGenerations), sourceFrames);
 
